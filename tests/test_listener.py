@@ -94,6 +94,16 @@ def test_dbt_native_json_log_and_forwarder_fields(client):
     assert client.post("/integration360/ingest/events", json=items).json()["duplicates"] == 4
 
 
+def test_vector_record_labels_and_annotations():
+    """A Vector record: the real run id is in the annotations, the sanitised one in the labels; the event's own field wins over both."""
+    from integration360.ingest.events import unwrap
+    rec = {"message": json.dumps({"event": "task_failed", "status": "failed", "try_number": 2}), "kubernetes": {
+        "labels": {"dag_id": "swp_cash_processing", "task_id": "process_file", "run_id": "scheduled__2026-12-16T040000-0000-abc12", "try_number": "2", "map_index": "0"},
+        "annotations": {"dag_id": "swp_cash_processing", "task_id": "process_file", "run_id": "scheduled__2026-12-16T04:00:00+00:00", "try_number": "2"}}}
+    d = unwrap({"event": rec["message"], "fields": {}, "kubernetes": rec["kubernetes"]})
+    assert d["run_id"] == "scheduled__2026-12-16T04:00:00+00:00" and d["map_index"] == "0" and d["try_number"] == 2 and d["dag_id"] == "swp_cash_processing"
+
+
 def test_splunk_reader_pulls_the_same_stream(env, monkeypatch):
     from datetime import datetime
 

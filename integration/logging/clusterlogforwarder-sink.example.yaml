@@ -1,6 +1,10 @@
-# Integration 360 as a second sink beside Splunk. The collector already forwards the
-# worker namespace's stdout to the Splunk HTTP Event Collector; add the same stream to
-# the Integration 360 collector endpoint, which speaks the HEC wire format. Placeholders
+# Integration 360 as a second output on the OpenShift logging collector (Vector, the
+# ClusterLogForwarder of Logging 6). The Splunk pipeline stays exactly as designed:
+# the dbt emitter's stdout to the Splunk HEC. Integration 360 takes its own input, the
+# whole worker namespace (the dbt emitter, the Airflow task runner's lines and the
+# loader's EVENT lines), because the task runner's and the loader's lines are not in
+# Splunk by design: Airflow task logs go to the remote log store and the Airflow UI.
+# The service speaks the HEC wire format, so the output type is the same. Placeholders
 # only: no host, token or namespace of a real environment belongs in this repository.
 apiVersion: observability.openshift.io/v1
 kind: ClusterLogForwarder
@@ -11,33 +15,51 @@ spec:
   serviceAccount:
     name: <collector-service-account>
   inputs:
-    - name: hub-workers
+    - name: dbt-emitter                          # as designed: the emitter container only
       type: application
       application:
         includes:
           - namespace: <airflow-worker-namespace>
+            container: dbt-log-emitter
+    - name: hub-workers                          # for Integration 360: every container in the worker namespace
+      type: application
+      application:
+        includes:
+          - namespace: <airflow-worker-namespace>
+  filters:
+    - name: json-parse
+      type: parse                                # structured JSON lines become fields; the loader's plain EVENT lines stay as text
   outputs:
     - name: splunk-hec
       type: splunk
       splunk:
         url: https://<splunk-hec-host>:8088
+        index: <splunk-application-index>
         authentication:
           token:
             key: hecToken
             secretName: <splunk-hec-secret>
     - name: integration360
-      type: splunk                      # same wire format; the service answers like HEC
+      type: splunk                               # same wire format; the service answers like HEC, dedupes on the stable event id
       splunk:
         url: http://<integration360-service>.<integration360-namespace>.svc:8080
         authentication:
           token:
-            key: ingestToken            # the value of I360_INGEST_TOKEN on the service
+            key: ingestToken                     # the value of I360_INGEST_TOKEN on the service
             secretName: <integration360-ingest-secret>
   pipelines:
-    - name: workers-to-both
-      inputRefs: [hub-workers]
-      outputRefs: [splunk-hec, integration360]
+    - name: emitter-to-splunk                    # unchanged
+      inputRefs: [dbt-emitter]
+      outputRefs: [splunk-hec]
       filterRefs: [json-parse]
-  filters:
-    - name: json-parse
-      type: parse                       # structured JSON lines become fields; plain lines (the loader's EVENT lines) stay as text
+    - name: workers-to-integration360
+      inputRefs: [hub-workers]
+      outputRefs: [integration360]
+      filterRefs: [json-parse]
+# What arrives with each record: the message, and the pod's kubernetes.labels and
+# kubernetes.annotations. The KubernetesExecutor sets dag_id, task_id, run_id, try_number
+# and map_index on both; label values are sanitised (a run id is mangled), annotation
+# values are the real ones, and the service prefers the annotations.
+# If the service is down, Vector retries within its bounded buffer; what falls out of the
+# buffer is recovered by the Splunk connector's pull (the emitter's events) or by replaying
+# the event archive. Nothing is double-counted: every event carries a stable id.

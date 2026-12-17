@@ -50,16 +50,23 @@ def loader_events() -> dict:
     return {e: LOADER_STATUS.get(e, "") for e in LOADER_EVENTS}
 
 
+WRAPPER_KEYS = {"event", "time", "host", "source", "sourcetype", "index", "fields", "kubernetes", "message", "_raw", "@timestamp", "timestamp", "log_type",
+                "log_source", "hostname", "openshift", "level", "file", "structured", "_time"}
+
+
 def unwrap(item) -> dict:
     """HEC format {event: {...}, time, host, source, sourcetype} or a bare event; a string event is a JSON line or a loader EVENT line."""
     if isinstance(item, str):
         return _from_text(item)
     if not isinstance(item, dict):
         return {}
+    # HEC wrapper {event, time, host, source, sourcetype, index, fields}, a Vector record {message, kubernetes, @timestamp, ...}, or a bare event
+    if "event" not in item and isinstance(item.get("message") or item.get("_raw"), str):
+        item = {**item, "event": item.get("message") or item.get("_raw")}
     ev = item.get("event", item)
     if isinstance(ev, str):
-        # HEC wrapper whose event is a text line, or a bare event whose "event" field is its name
-        if set(item) - {"event", "time", "host", "source", "sourcetype", "index", "fields"}:
+        # a wrapper whose event is a text line, or a bare event whose "event" field is its name
+        if set(item) - WRAPPER_KEYS:
             ev = item
         else:
             ev = _from_text(ev)
@@ -70,11 +77,22 @@ def unwrap(item) -> dict:
         out["time"] = item["time"]
     # the forwarder's fields (pod labels, env) ride beside the event: dag_id, run_id, task_id, try_number, map_index, business_date
     fields = item.get("fields") if isinstance(item.get("fields"), dict) else {}
-    for k, v in list(fields.items()) + list(item.items()):
+    kube = item.get("kubernetes") if isinstance(item.get("kubernetes"), dict) else {}
+    # the KubernetesExecutor sets dag_id, task_id, run_id, try_number and map_index on its pods as labels and as annotations; a label
+    # value is sanitised (a run id gets mangled), the annotation carries the real value. Precedence: the event's own field, then the
+    # annotations, then the labels and the forwarder's other fields.
+    own = set(out)
+    ranked = [(f"annotations.{k}", v) for k, v in (kube.get("annotations") or {}).items()] \
+        + [(k, v) for k, v in list(fields.items()) + list(item.items()) if "annotation" in str(k).lower()] \
+        + [(f"labels.{k}", v) for k, v in (kube.get("labels") or {}).items()] \
+        + [(k, v) for k, v in list(fields.items()) + list(item.items()) if "annotation" not in str(k).lower()]
+    for k, v in ranked:
         kk = str(k).lower()
         for short in ("dag_id", "run_id", "task_id", "try_number", "map_index", "business_date", "correlation_id", "target_system"):
+            if short in own or short in out or v in (None, ""):
+                continue
             if kk == short or kk.endswith("." + short) or kk.endswith("_" + short) or kk.endswith("/" + short):
-                out.setdefault(short, v)
+                out[short] = v
     if "info" in out and "data" in out and isinstance(out.get("info"), dict):
         out = _from_dbt_log(out)
     return out
