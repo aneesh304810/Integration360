@@ -40,6 +40,7 @@ def main(argv=None) -> int:
     ap.add_argument("--run-id", default=None)
     ap.add_argument("--business-date", default=None)
     ap.add_argument("--api", default=os.environ.get("I360_API_URL", ""))
+    ap.add_argument("--lineage", action="store_true", help="also post the full manifest (and catalog.json if present) for column lineage")
     a = ap.parse_args(argv)
     def load(name):
         p = os.path.join(a.target, name)
@@ -67,6 +68,15 @@ def main(argv=None) -> int:
     req = urllib.request.Request(a.api.rstrip("/") + "/integration360/ingest/dbt", data=body, headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310
         print(r.status, r.read()[:200].decode("utf-8", "replace"))
+    if a.lineage and manifest:
+        # the full manifest, so the service can build column lineage from the compiled SQL; it keeps the edges, not the SQL
+        body2 = json.dumps({"dag_id": a.dag, "manifest": manifest, "catalog": load("catalog.json")}, default=str).encode()
+        h2 = dict(headers)
+        if secret:
+            h2["X-I360-Signature"] = "sha256=" + hmac.new(secret.encode(), body2, hashlib.sha256).hexdigest()
+        req2 = urllib.request.Request(a.api.rstrip("/") + "/integration360/ingest/manifest", data=body2, headers=h2, method="POST")
+        with urllib.request.urlopen(req2, timeout=60) as r2:  # noqa: S310
+            print(r2.status, r2.read()[:200].decode("utf-8", "replace"))
     return 0
 
 

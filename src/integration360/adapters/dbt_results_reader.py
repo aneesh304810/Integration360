@@ -48,6 +48,21 @@ class DbtResultsReader:
         return out
 
 
+    def manifests(self) -> list[dict]:
+        """Every manifest.json under the artifacts directory with its catalog.json, for the lineage builder. Full, not slim: the builder parses and drops the SQL."""
+        if not self.available:
+            return []
+        out = []
+        for mp in sorted(glob.glob(os.path.join(self.dir, "**", "manifest.json"), recursive=True)):
+            target = Path(mp).parent
+            dag = target.parent.name if target.name == "target" and target.parent != Path(self.dir) else self.default_dag
+            man = _load(mp)
+            if not man or not (man.get("nodes") or man.get("sources")):
+                continue
+            out.append({"dag_id": dag, "path": mp, "manifest": man, "catalog": _load(target / "catalog.json"), "mtime": datetime.utcfromtimestamp(os.path.getmtime(mp)).isoformat()})
+        return out
+
+
 def _load(path) -> dict | None:
     try:
         with open(path, encoding="utf-8") as f:

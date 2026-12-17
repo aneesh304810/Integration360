@@ -44,6 +44,22 @@ callbacks (`integration/airflow/i360_callbacks.py`), the dbt post-run script
 hub's registries directly. With `AIRFLOW_API_URL` and `I360_DBT_ARTIFACTS` set
 it pulls as well. All three leave identical rows, so any mix is safe.
 
+## Column lineage, with the bad data on it
+
+The dbt manifest's compiled SQL is parsed once per manifest version (CTEs and
+aliases resolved back to the source tables) and only the column edges and the
+operation names are kept, never the SQL. The schema registry puts the file
+columns in front of each RAW table, one to one by name, the way the loader
+maps them. For a business date the graph then carries the day's bad data on
+the columns it belongs to: rows held in staging on the required column that
+held them, failing and warning tests on the column they guard, a quarantined
+or absent file on every column of that file, and drift on the RAW column the
+contract and the table disagree about. `GET /integration360/lineage/{dag}`
+returns it in the shape CP 360's column-wire drawing reads, and
+`/lineage/{dag}/trace?node=` walks one column up to its file and down to its
+marts. Manifests arrive from the artifacts volume on each pull, or from the
+post-run script with `--lineage`. Needs the `lineage` extra (sqlglot).
+
 ## Connecting it: the admin
 
 ```bash

@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import Table, and_, or_, select
 
 from . import db
-from .schema import i360_event, i360_note, i360_run, i360_task, i360_test, int360_alert_log, int360_rollup_daily, int360_saved_view, int360_verdict_snapshot
+from .schema import i360_event, i360_lineage_edge, i360_lineage_manifest, i360_lineage_node, i360_note, i360_run, i360_task, i360_test, int360_alert_log, int360_rollup_daily, int360_saved_view, int360_verdict_snapshot
 
 
 def _rows(res) -> list[dict]:
@@ -262,6 +262,66 @@ def views(owner: str | None = None) -> list[dict]:
         if owner:
             q = q.where(int360_saved_view.c.owner == owner)
         return _rows(c.execute(q.order_by(int360_saved_view.c.created_at.desc())))
+
+
+# ---------------------------------------------------------------- lineage
+def save_lineage(built: dict) -> dict:
+    """Replace the rows for this manifest hash with the build's nodes and edges."""
+    h = built["manifest_hash"]
+    models = built.get("models") or {}
+    with db.engine().begin() as c:
+        for t in (i360_lineage_edge, i360_lineage_node, i360_lineage_manifest):
+            c.execute(t.delete().where(t.c.manifest_hash == h))
+        for n in built["nodes"]:
+            m = models.get(n.get("model")) or {}
+            c.execute(i360_lineage_node.insert().values(
+                node_key=f"{h}|{n['id']}"[:500], manifest_hash=h, node_id=n["id"][:450], stage=n.get("stage"), table_name=str(n.get("table") or "")[:200],
+                column_name=str(n.get("column") or "")[:200], model_uid=str(n.get("model") or "")[:400], model_name=str(m.get("name") or "")[:200],
+                resource_type=m.get("resource_type"), required=1 if n.get("column") in (m.get("required") or []) else 0,
+                tests_json=json.dumps((m.get("tests") or {}).get(n.get("column")) or [])))
+        for e in built["edges"]:
+            c.execute(i360_lineage_edge.insert().values(
+                edge_key=f"{h}|{e['from']}|{e['to']}|{e['kind']}"[:950], manifest_hash=h, from_id=e["from"][:450], to_id=e["to"][:450], kind=e.get("kind"),
+                label=str(e.get("label") or "")[:100], transform=str(e.get("transform") or "")[:200], model_uid=str(e.get("model") or "")[:400]))
+        c.execute(i360_lineage_manifest.insert().values(manifest_hash=h, dag_id=built.get("dag_id") or None, built_at=db.now(), models=len(models),
+                                                        columns=len(built["nodes"]), edges=len(built["edges"]), unresolved_json=json.dumps(built.get("unresolved") or {})))
+    return {"manifest_hash": h, "models": len(models), "columns": len(built["nodes"]), "edges": len(built["edges"]), "unresolved": len(built.get("unresolved") or {})}
+
+
+def lineage_manifests() -> list[dict]:
+    with db.engine().connect() as c:
+        rows = _rows(c.execute(select(i360_lineage_manifest).order_by(i360_lineage_manifest.c.built_at.desc())))
+    for r in rows:
+        try:
+            r["unresolved"] = json.loads(r.pop("unresolved_json") or "{}")
+        except ValueError:
+            r["unresolved"] = {}
+    return rows
+
+
+def latest_manifest(dag_id: str | None = None) -> dict | None:
+    rows = lineage_manifests()
+    if dag_id:
+        mine = [r for r in rows if r.get("dag_id") == dag_id]
+        if mine:
+            return mine[0]
+    return rows[0] if rows else None
+
+
+def lineage_graph(manifest_hash: str) -> tuple[list[dict], list[dict]]:
+    with db.engine().connect() as c:
+        ns = _rows(c.execute(select(i360_lineage_node).where(i360_lineage_node.c.manifest_hash == manifest_hash)))
+        es = _rows(c.execute(select(i360_lineage_edge).where(i360_lineage_edge.c.manifest_hash == manifest_hash)))
+    nodes = []
+    for n in ns:
+        try:
+            tests = json.loads(n.get("tests_json") or "[]")
+        except ValueError:
+            tests = []
+        nodes.append({"id": n["node_id"], "stage": n["stage"], "table": n["table_name"], "column": n["column_name"], "model": n["model_uid"], "model_name": n["model_name"],
+                      "resource_type": n["resource_type"], "required": bool(n.get("required")), "tests": tests, "type": None, "length": None, "status": "mapped"})
+    edges = [{"from": e["from_id"], "to": e["to_id"], "kind": e["kind"], "label": e["label"] or "", "transform": e["transform"] or "", "model": e["model_uid"]} for e in es]
+    return nodes, edges
 
 
 def counts() -> dict:

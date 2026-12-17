@@ -94,6 +94,44 @@ i360_event = Table(
     Index("ix_i360_event_corr", "correlation_id"),
 )
 
+i360_lineage_manifest = Table(
+    "i360_lineage_manifest", metadata,
+    Column("manifest_hash", String(40), primary_key=True),
+    Column("dag_id", String(200)),
+    Column("built_at", DateTime, nullable=False),
+    Column("models", Integer), Column("columns", Integer), Column("edges", Integer),
+    Column("unresolved_json", Text),                       # {model uid: why} for models whose columns could not be resolved
+)
+
+i360_lineage_node = Table(
+    "i360_lineage_node", metadata,
+    Column("node_key", String(500), primary_key=True),     # manifest_hash|node id
+    Column("manifest_hash", String(40), nullable=False),
+    Column("node_id", String(450), nullable=False),        # STAGE:TABLE:COLUMN
+    Column("stage", String(8)),
+    Column("table_name", String(200)),
+    Column("column_name", String(200)),
+    Column("model_uid", String(400)),
+    Column("model_name", String(200)),
+    Column("resource_type", String(20)),
+    Column("required", Integer),                           # 1 when the DQ macro lists this column
+    Column("tests_json", Text),                            # [{name, kind}]
+    Index("ix_i360_lin_node", "manifest_hash", "table_name"),
+)
+
+i360_lineage_edge = Table(
+    "i360_lineage_edge", metadata,
+    Column("edge_key", String(950), primary_key=True),     # manifest_hash|from|to|kind
+    Column("manifest_hash", String(40), nullable=False),
+    Column("from_id", String(450), nullable=False),
+    Column("to_id", String(450), nullable=False),
+    Column("kind", String(12)),                            # direct | trim | ren | merge | phys
+    Column("label", String(100)),
+    Column("transform", String(200)),                      # operation names only, never SQL
+    Column("model_uid", String(400)),
+    Index("ix_i360_lin_edge", "manifest_hash"),
+)
+
 i360_note = Table(
     "i360_note", metadata,
     Column("note_id", String(40), primary_key=True),

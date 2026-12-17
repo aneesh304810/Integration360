@@ -19,6 +19,7 @@ dependencies = [
 [project.optional-dependencies]
 oracle = ["oracledb>=2.0"]
 airflowdb = ["psycopg[binary]>=3.1"]
+lineage = ["sqlglot>=25"]
 test = ["pytest>=8"]
 
 [project.scripts]
