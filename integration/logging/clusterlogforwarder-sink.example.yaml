@@ -1,0 +1,43 @@
+# Integration 360 as a second sink beside Splunk. The collector already forwards the
+# worker namespace's stdout to the Splunk HTTP Event Collector; add the same stream to
+# the Integration 360 collector endpoint, which speaks the HEC wire format. Placeholders
+# only: no host, token or namespace of a real environment belongs in this repository.
+apiVersion: observability.openshift.io/v1
+kind: ClusterLogForwarder
+metadata:
+  name: <forwarder-name>
+  namespace: <logging-namespace>
+spec:
+  serviceAccount:
+    name: <collector-service-account>
+  inputs:
+    - name: hub-workers
+      type: application
+      application:
+        includes:
+          - namespace: <airflow-worker-namespace>
+  outputs:
+    - name: splunk-hec
+      type: splunk
+      splunk:
+        url: https://<splunk-hec-host>:8088
+        authentication:
+          token:
+            key: hecToken
+            secretName: <splunk-hec-secret>
+    - name: integration360
+      type: splunk                      # same wire format; the service answers like HEC
+      splunk:
+        url: http://<integration360-service>.<integration360-namespace>.svc:8080
+        authentication:
+          token:
+            key: ingestToken            # the value of I360_INGEST_TOKEN on the service
+            secretName: <integration360-ingest-secret>
+  pipelines:
+    - name: workers-to-both
+      inputRefs: [hub-workers]
+      outputRefs: [splunk-hec, integration360]
+      filterRefs: [json-parse]
+  filters:
+    - name: json-parse
+      type: parse                       # structured JSON lines become fields; plain lines (the loader's EVENT lines) stay as text

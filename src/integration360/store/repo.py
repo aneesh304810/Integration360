@@ -1,0 +1,270 @@
+"""Reads and writes against the store. Every write is an upsert on the row's key,
+so a repeated posting or a repeated observation cycle never duplicates. Every
+read returns plain dicts."""
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timedelta
+
+from sqlalchemy import Table, and_, or_, select
+
+from . import db
+from .schema import i360_event, i360_note, i360_run, i360_task, i360_test, int360_alert_log, int360_rollup_daily, int360_saved_view, int360_verdict_snapshot
+
+
+def _rows(res) -> list[dict]:
+    return [dict(r._mapping) for r in res]
+
+
+def upsert(table: Table, key: str, row: dict) -> None:
+    cols = {c.name for c in table.columns}
+    clean = {k: v for k, v in row.items() if k in cols}
+    with db.engine().begin() as c:
+        exists = c.execute(select(table.c[key]).where(table.c[key] == clean[key])).first()
+        if exists:
+            c.execute(table.update().where(table.c[key] == clean[key]).values(**{k: v for k, v in clean.items() if k != key}))
+        else:
+            c.execute(table.insert().values(**clean))
+
+
+def upsert_many(table: Table, key: str, rows: list[dict]) -> int:
+    for r in rows:
+        upsert(table, key, r)
+    return len(rows)
+
+
+# ---------------------------------------------------------------- ingest rows
+def save_run(run: dict) -> None:
+    upsert(i360_run, "run_key", {**run, "received_at": run.get("received_at") or db.now()})
+
+
+def save_tasks(tasks: list[dict]) -> int:
+    return upsert_many(i360_task, "task_key", [{**t, "received_at": t.get("received_at") or db.now()} for t in tasks])
+
+
+def save_tests(tests: list[dict]) -> int:
+    return upsert_many(i360_test, "test_key", [{**t, "received_at": t.get("received_at") or db.now()} for t in tests])
+
+
+def save_events(rows: list[dict]) -> dict:
+    """Insert the events whose id is new; count the duplicates. The listener's dedupe lives here."""
+    cols = {c.name for c in i360_event.columns}
+    new = dup = 0
+    with db.engine().begin() as c:
+        for r in rows:
+            clean = {k: v for k, v in r.items() if k in cols}
+            clean.setdefault("received_at", db.now())
+            if c.execute(select(i360_event.c.event_id).where(i360_event.c.event_id == clean["event_id"])).first():
+                dup += 1
+                continue
+            c.execute(i360_event.insert().values(**clean))
+            new += 1
+    return {"new": new, "duplicates": dup}
+
+
+def events(dag_id: str | None = None, business_date: str | None = None, since: datetime | None = None, event: str | None = None,
+           correlation_id: str | None = None, limit: int = 500) -> list[dict]:
+    q = select(i360_event)
+    if dag_id:
+        q = q.where(i360_event.c.dag_id == dag_id)
+    if business_date:
+        q = q.where(i360_event.c.business_date == business_date)
+    if since:
+        q = q.where(or_(i360_event.c.event_ts >= since, and_(i360_event.c.event_ts.is_(None), i360_event.c.received_at >= since)))
+    if event:
+        q = q.where(i360_event.c.event == event)
+    if correlation_id:
+        q = q.where(i360_event.c.correlation_id == correlation_id)
+    q = q.order_by(i360_event.c.event_ts.desc(), i360_event.c.received_at.desc()).limit(limit)
+    with db.engine().connect() as c:
+        return _rows(c.execute(q))
+
+
+def event_counts(business_date: str | None = None) -> dict:
+    with db.engine().connect() as c:
+        q = select(i360_event.c.event, i360_event.c.status)
+        if business_date:
+            q = q.where(i360_event.c.business_date == business_date)
+        out: dict = {}
+        for ev, st in c.execute(q):
+            out.setdefault(ev, {}).setdefault(st or "", 0)
+            out[ev][st or ""] += 1
+        return out
+
+
+def recent(days: int) -> tuple[list[dict], list[dict], list[dict]]:
+    since = db.now() - timedelta(days=days)
+    with db.engine().connect() as c:
+        runs = _rows(c.execute(select(i360_run).where(i360_run.c.received_at >= since).order_by(i360_run.c.received_at)))
+        keys = [r["run_key"] for r in runs][-2000:]
+        tasks, tests = [], []
+        for i in range(0, len(keys), 200):
+            chunk = keys[i:i + 200]
+            tasks += _rows(c.execute(select(i360_task).where(i360_task.c.run_key.in_(chunk))))
+            tests += _rows(c.execute(select(i360_test).where(i360_test.c.run_key.in_(chunk))))
+    for t in tests:
+        t.pop("bad_rows_json", None)
+    return runs, tasks, tests
+
+
+def runs_for(dag_id: str, limit: int = 20, business_date: str | None = None) -> list[dict]:
+    with db.engine().connect() as c:
+        q = select(i360_run).where(i360_run.c.dag_id == dag_id)
+        if business_date:
+            q = q.where(i360_run.c.business_date == business_date)
+        runs = _rows(c.execute(q.order_by(i360_run.c.received_at.desc()).limit(limit)))
+        for r in runs:
+            r["tasks"] = _rows(c.execute(select(i360_task).where(i360_task.c.run_key == r["run_key"]).order_by(i360_task.c.started_at)))
+    return runs
+
+
+def tests_for(dag_id: str, business_date: str | None = None, status: str | None = None, limit: int = 200) -> list[dict]:
+    with db.engine().connect() as c:
+        q = select(i360_test).where(i360_test.c.dag_id == dag_id)
+        if business_date:
+            q = q.where(i360_test.c.business_date == business_date)
+        if status:
+            q = q.where(i360_test.c.status == status.lower())
+        rows = _rows(c.execute(q.order_by(i360_test.c.received_at.desc()).limit(limit)))
+    for r in rows:
+        bj = r.pop("bad_rows_json", None)
+        try:
+            r["bad_rows"] = json.loads(bj) if bj else []
+        except ValueError:
+            r["bad_rows"] = []
+    return rows
+
+
+def search(q: str, limit: int = 50) -> dict:
+    like = f"%{q.strip().upper()}%"
+    from sqlalchemy import func
+    with db.engine().connect() as c:
+        runs = _rows(c.execute(select(i360_run.c.run_key, i360_run.c.dag_id, i360_run.c.run_id, i360_run.c.business_date, i360_run.c.state)
+                               .where(or_(func.upper(i360_run.c.dag_id).like(like), func.upper(i360_run.c.run_id).like(like), i360_run.c.business_date.like(like)))
+                               .order_by(i360_run.c.received_at.desc()).limit(limit)))
+        tasks = _rows(c.execute(select(i360_task.c.task_key, i360_task.c.run_key, i360_task.c.dag_id, i360_task.c.task_id, i360_task.c.state, i360_task.c.error_code)
+                                .where(or_(func.upper(i360_task.c.task_id).like(like), func.upper(i360_task.c.error_code).like(like)))
+                                .order_by(i360_task.c.received_at.desc()).limit(limit)))
+        tests = _rows(c.execute(select(i360_test.c.test_key, i360_test.c.run_key, i360_test.c.dag_id, i360_test.c.business_date, i360_test.c.rule_kind,
+                                       i360_test.c.model_name, i360_test.c.test_name, i360_test.c.column_name, i360_test.c.status, i360_test.c.failures)
+                                .where(or_(func.upper(i360_test.c.test_name).like(like), func.upper(i360_test.c.column_name).like(like),
+                                           func.upper(i360_test.c.model_name).like(like), func.upper(i360_test.c.node_id).like(like)))
+                                .order_by(i360_test.c.received_at.desc()).limit(limit)))
+    return {"q": q, "runs": runs, "tasks": tasks, "findings": tests}
+
+
+# ---------------------------------------------------------------- notes (ST-5)
+def add_note(dag_id: str, root_cause: str, action: str, author: str = "", finding_key: str | None = None, business_date: str | None = None) -> str:
+    nid = uuid.uuid4().hex[:32]
+    with db.engine().begin() as c:
+        c.execute(i360_note.insert().values(note_id=nid, dag_id=dag_id[:200], business_date=(business_date or None), finding_key=(finding_key or None),
+                                            root_cause=root_cause[:2000], action=action[:2000], author=author[:100], created_at=db.now()))
+    return nid
+
+
+def notes(dag_id: str | None = None, days: int | None = None) -> list[dict]:
+    with db.engine().connect() as c:
+        q = select(i360_note)
+        if dag_id:
+            q = q.where(i360_note.c.dag_id == dag_id)
+        if days:
+            q = q.where(i360_note.c.created_at >= db.now() - timedelta(days=days))
+        return _rows(c.execute(q.order_by(i360_note.c.created_at.desc())))
+
+
+# ---------------------------------------------------------------- verdicts (ST-1), rollups (ST-2)
+def save_verdict(v: dict) -> None:
+    row = {**v, "verdict_key": f"{v['dag_id']}:{v['business_date']}"[:260], "computed_at": db.now()}
+    if isinstance(row.get("detail_json"), (dict, list)):
+        row["detail_json"] = json.dumps(row["detail_json"], default=str)
+    upsert(int360_verdict_snapshot, "verdict_key", row)
+
+
+def verdicts(business_date: str | None = None, dag_id: str | None = None, days: int | None = None) -> list[dict]:
+    with db.engine().connect() as c:
+        q = select(int360_verdict_snapshot)
+        if business_date:
+            q = q.where(int360_verdict_snapshot.c.business_date == business_date)
+        if dag_id:
+            q = q.where(int360_verdict_snapshot.c.dag_id == dag_id)
+        if days:
+            since = (datetime.utcnow() - timedelta(days=days)).date().isoformat()
+            q = q.where(int360_verdict_snapshot.c.business_date >= since)
+        rows = _rows(c.execute(q.order_by(int360_verdict_snapshot.c.business_date.desc())))
+    for r in rows:
+        dj = r.pop("detail_json", None)
+        try:
+            r["detail"] = json.loads(dj) if dj else {}
+        except ValueError:
+            r["detail"] = {}
+    return rows
+
+
+def save_rollup(r: dict) -> None:
+    upsert(int360_rollup_daily, "rollup_key", {**r, "rollup_key": f"{r['business_date']}:{r['channel']}", "computed_at": db.now()})
+
+
+def rollups(days: int = 31, business_date: str | None = None) -> list[dict]:
+    with db.engine().connect() as c:
+        q = select(int360_rollup_daily)
+        if business_date:
+            q = q.where(int360_rollup_daily.c.business_date == business_date)
+        else:
+            q = q.where(int360_rollup_daily.c.business_date >= (datetime.utcnow() - timedelta(days=days)).date().isoformat())
+        return _rows(c.execute(q.order_by(int360_rollup_daily.c.business_date.desc(), int360_rollup_daily.c.channel)))
+
+
+# ---------------------------------------------------------------- alerts (ST-3)
+def raise_alert(kind: str, dag_id: str | None, business_date: str | None, severity: str, message: str, what: str = "", sent_to: str = "log") -> dict | None:
+    """Insert once per key; returns the row when newly raised, None when it was already open."""
+    key = f"{kind}:{dag_id or ''}:{business_date or ''}{(':' + what) if what else ''}"[:300]
+    with db.engine().begin() as c:
+        ex = c.execute(select(int360_alert_log).where(int360_alert_log.c.alert_key == key)).first()
+        if ex and ex._mapping.get("cleared_at") is None:
+            return None
+        row = {"alert_key": key, "kind": kind, "dag_id": dag_id, "business_date": business_date, "severity": severity, "message": message[:1000],
+               "sent_to": sent_to[:200], "raised_at": db.now(), "cleared_at": None}
+        if ex:
+            c.execute(int360_alert_log.update().where(int360_alert_log.c.alert_key == key).values(**{k: v for k, v in row.items() if k != "alert_key"}))
+        else:
+            c.execute(int360_alert_log.insert().values(**row))
+    return row
+
+
+def clear_alerts(kind: str, dag_id: str | None, business_date: str | None) -> int:
+    with db.engine().begin() as c:
+        res = c.execute(int360_alert_log.update().where(and_(int360_alert_log.c.kind == kind, int360_alert_log.c.dag_id == dag_id,
+                                                              int360_alert_log.c.business_date == business_date, int360_alert_log.c.cleared_at.is_(None)))
+                        .values(cleared_at=db.now()))
+        return res.rowcount or 0
+
+
+def alerts(open_only: bool = True, days: int = 31) -> list[dict]:
+    with db.engine().connect() as c:
+        q = select(int360_alert_log).where(int360_alert_log.c.raised_at >= db.now() - timedelta(days=days))
+        if open_only:
+            q = q.where(int360_alert_log.c.cleared_at.is_(None))
+        return _rows(c.execute(q.order_by(int360_alert_log.c.raised_at.desc())))
+
+
+# ---------------------------------------------------------------- saved views (ST-4)
+def save_view(name: str, query: str, owner: str = "") -> str:
+    vid = uuid.uuid4().hex[:32]
+    with db.engine().begin() as c:
+        c.execute(int360_saved_view.insert().values(view_id=vid, name=name[:120], query=query[:1000], owner=owner[:100], created_at=db.now()))
+    return vid
+
+
+def views(owner: str | None = None) -> list[dict]:
+    with db.engine().connect() as c:
+        q = select(int360_saved_view)
+        if owner:
+            q = q.where(int360_saved_view.c.owner == owner)
+        return _rows(c.execute(q.order_by(int360_saved_view.c.created_at.desc())))
+
+
+def counts() -> dict:
+    from sqlalchemy import func
+    with db.engine().connect() as c:
+        return {t.name: c.execute(select(func.count()).select_from(t)).scalar() for t in (i360_run, i360_task, i360_test, i360_event, i360_note, int360_verdict_snapshot, int360_rollup_daily, int360_alert_log)}

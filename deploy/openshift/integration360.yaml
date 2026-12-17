@@ -1,0 +1,94 @@
+# Integration 360 on OpenShift. Placeholders in angle brackets; secrets through a Secret
+# object, never in this file. The service needs: the hub's Oracle control schema read-only,
+# the Airflow API in-cluster (optional, pull mode), the dbt artifacts volume read-only
+# (optional), the landing folder read-only (optional), and inbound traffic from the
+# cluster log forwarder (the listener) and from the Airflow callbacks.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: integration360-secrets
+  namespace: <namespace>
+type: Opaque
+stringData:
+  I360_ORACLE_USER: <read-only-user>
+  I360_ORACLE_PASSWORD: <from-vault>
+  I360_INGEST_TOKEN: <shared-with-forwarder-and-callbacks>
+  AIRFLOW_API_TOKEN: <optional>
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: integration360-config
+  namespace: <namespace>
+data:
+  I360_ORACLE_DSN: "<db-host>:<port>/<service>"
+  I360_ORACLE_SCHEMA: "<control-schema-owner>"
+  AIRFLOW_API_URL: "http://<airflow-api-service>.<airflow-namespace>.svc:8080/api/v1"
+  I360_DBT_ARTIFACTS: "/mnt/dbt-artifacts"
+  I360_LANDING_FOLDER: "/mnt/landing"
+  I360_OBSERVE_EVERY_S: "300"
+  I360_TIMEZONE: "America/New_York"
+  I360_STORE_URL: "sqlite:////data/integration360.db"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: integration360
+  namespace: <namespace>
+spec:
+  replicas: 1                      # the SQLite store is per pod; move I360_STORE_URL to Oracle before scaling out
+  selector:
+    matchLabels: { app: integration360 }
+  template:
+    metadata:
+      labels: { app: integration360 }
+    spec:
+      containers:
+        - name: api
+          image: <registry>/<team>/integration360:<tag>
+          ports: [{ containerPort: 8080 }]
+          envFrom:
+            - configMapRef: { name: integration360-config }
+            - secretRef: { name: integration360-secrets }
+          readinessProbe: { httpGet: { path: /integration360/health, port: 8080 }, periodSeconds: 15 }
+          livenessProbe: { httpGet: { path: /integration360/health, port: 8080 }, periodSeconds: 30 }
+          resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { cpu: "1", memory: 1Gi } }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: dbt-artifacts, mountPath: /mnt/dbt-artifacts, readOnly: true }
+            - { name: landing, mountPath: /mnt/landing, readOnly: true }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: integration360-data }
+        - name: dbt-artifacts
+          persistentVolumeClaim: { claimName: <dbt-artifacts-pvc>, readOnly: true }
+        - name: landing
+          persistentVolumeClaim: { claimName: <landing-pvc>, readOnly: true }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: integration360-data
+  namespace: <namespace>
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 2Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: integration360
+  namespace: <namespace>
+spec:
+  selector: { app: integration360 }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: integration360
+  namespace: <namespace>
+spec:
+  to: { kind: Service, name: integration360 }
+  port: { targetPort: 8080 }
+  tls: { termination: edge }

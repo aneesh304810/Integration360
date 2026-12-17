@@ -1,0 +1,169 @@
+"""The service's own tables. Ingest rows (what Airflow, dbt and the checks reported)
+and derived state (verdicts, rollups, alerts, saved views, notes). Portable
+across SQLite and Oracle through SQLAlchemy Core; identifiers and counts only,
+never a row value from the hub's data beyond the capped bad-row sample a check
+itself posted."""
+from __future__ import annotations
+
+from sqlalchemy import Column, DateTime, Float, Index, Integer, MetaData, String, Table, Text
+
+metadata = MetaData()
+
+i360_run = Table(
+    "i360_run", metadata,
+    Column("run_key", String(200), primary_key=True),      # dag_id:run_id
+    Column("dag_id", String(200), nullable=False),
+    Column("run_id", String(200)),
+    Column("business_date", String(10)),
+    Column("state", String(20)),                           # running | success | failed | queued
+    Column("source", String(20)),                          # airflow | dbt | check
+    Column("started_at", DateTime),
+    Column("ended_at", DateTime),
+    Column("received_at", DateTime, nullable=False),
+    Index("ix_i360_run_dag", "dag_id", "received_at"),
+    Index("ix_i360_run_bd", "dag_id", "business_date"),
+)
+
+i360_task = Table(
+    "i360_task", metadata,
+    Column("task_key", String(300), primary_key=True),     # run_key:task_id:try[:map]
+    Column("run_key", String(200), nullable=False),
+    Column("dag_id", String(200), nullable=False),
+    Column("task_id", String(200), nullable=False),
+    Column("map_index", Integer),
+    Column("state", String(20)),
+    Column("try_number", Integer),
+    Column("started_at", DateTime),
+    Column("ended_at", DateTime),
+    Column("duration_s", Float),
+    Column("log_url", String(1000)),
+    Column("error_code", String(100)),                     # the loader's code when the task reports one
+    Column("error_detail", String(2000)),                  # the one line that matters, redacted
+    Column("received_at", DateTime, nullable=False),
+    Index("ix_i360_task_run", "run_key", "state"),
+)
+
+i360_test = Table(
+    "i360_test", metadata,
+    Column("test_key", String(400), primary_key=True),
+    Column("run_key", String(200), nullable=False),
+    Column("dag_id", String(200)),
+    Column("business_date", String(10)),
+    Column("rule_kind", String(30)),                       # dbt_test | dbt_model | dbt_freshness | great_expectations | soda | loader
+    Column("node_id", String(400)),
+    Column("model_name", String(200)),
+    Column("test_name", String(400)),
+    Column("column_name", String(200)),
+    Column("status", String(20)),                          # pass | fail | warn | error | skipped
+    Column("failures", Integer),
+    Column("total_rows", Integer),
+    Column("expected", String(400)),
+    Column("observed", String(400)),
+    Column("threshold", String(200)),
+    Column("message", String(2000)),
+    Column("severity", String(10)),
+    Column("execution_s", Float),
+    Column("bad_rows_json", Text),
+    Column("received_at", DateTime, nullable=False),
+    Index("ix_i360_test_dag", "dag_id", "business_date", "status"),
+)
+
+# ST-5 int360_annotation: a root cause and an action a person types against a finding or a date.
+i360_event = Table(
+    "i360_event", metadata,
+    # One row per structured event the task pods emitted (the worker log contract): stable id, so a
+    # replayed or redelivered event lands once. Fields are the allowlisted ones only; no SQL text, no record.
+    Column("event_id", String(80), primary_key=True),
+    Column("event_ts", DateTime),
+    Column("received_at", DateTime, nullable=False),
+    Column("source", String(20)),                          # hec | ingest | replay
+    Column("correlation_id", String(120)),
+    Column("business_date", String(10)),
+    Column("target_system", String(60)),
+    Column("dag_id", String(200)),
+    Column("run_id", String(200)),
+    Column("task_id", String(200)),
+    Column("try_number", Integer),
+    Column("map_index", Integer),
+    Column("event", String(60), nullable=False),           # task_start | task_end | files_quarantined | raw_rows_loaded | dbt_node_finish | ...
+    Column("status", String(20)),
+    Column("duration_ms", Integer),
+    Column("error_code", String(100)),
+    Column("detail", String(1000)),                        # the one redacted line the event carried
+    Index("ix_i360_event_dag", "dag_id", "business_date", "event_ts"),
+    Index("ix_i360_event_corr", "correlation_id"),
+)
+
+i360_note = Table(
+    "i360_note", metadata,
+    Column("note_id", String(40), primary_key=True),
+    Column("dag_id", String(200), nullable=False),
+    Column("business_date", String(10)),
+    Column("finding_key", String(400)),
+    Column("root_cause", String(2000)),
+    Column("action", String(2000)),
+    Column("author", String(100)),
+    Column("created_at", DateTime, nullable=False),
+)
+
+# ST-1 int360_verdict_snapshot: the three answers per pipeline and business date, as computed.
+int360_verdict_snapshot = Table(
+    "int360_verdict_snapshot", metadata,
+    Column("verdict_key", String(260), primary_key=True),  # dag_id:business_date
+    Column("dag_id", String(200), nullable=False),
+    Column("pipeline_id", String(60)),
+    Column("business_date", String(10), nullable=False),
+    Column("channel", String(12)),
+    Column("domain", String(20)),
+    Column("completeness", String(12)),                    # complete | partial | missing | pending | unknown
+    Column("timeliness", String(12)),                      # on_time | late | pending | unknown
+    Column("correctness", String(12)),                     # clean | warning | failing | unknown
+    Column("status", String(8)),                           # green | amber | red | none
+    Column("closed", String(8)),                           # open | closed | n/a
+    Column("failed_task", String(200)),
+    Column("error_code", String(100)),
+    Column("held_rows", Integer),
+    Column("failing_checks", Integer),
+    Column("warnings", Integer),
+    Column("reason", String(400)),
+    Column("detail_json", Text),
+    Column("computed_at", DateTime, nullable=False),
+    Index("ix_i360_verdict_bd", "business_date", "channel"),
+)
+
+# ST-2 int360_rollup_daily: one row per channel per business date.
+int360_rollup_daily = Table(
+    "int360_rollup_daily", metadata,
+    Column("rollup_key", String(40), primary_key=True),    # business_date:channel
+    Column("business_date", String(10), nullable=False),
+    Column("channel", String(12), nullable=False),
+    Column("pipelines", Integer),
+    Column("green", Integer), Column("amber", Integer), Column("red", Integer), Column("none", Integer),
+    Column("expected_files", Integer), Column("arrived", Integer), Column("loaded", Integer), Column("held_rows", Integer),
+    Column("late", Integer), Column("open", Integer),
+    Column("computed_at", DateTime, nullable=False),
+)
+
+# ST-3 int360_alert_log: what the alert evaluator raised, and where it was sent.
+int360_alert_log = Table(
+    "int360_alert_log", metadata,
+    Column("alert_key", String(300), primary_key=True),    # kind:dag_id:business_date[:what]
+    Column("kind", String(30), nullable=False),            # red | gap | divergence | drift | stale
+    Column("dag_id", String(200)),
+    Column("business_date", String(10)),
+    Column("severity", String(10)),
+    Column("message", String(1000)),
+    Column("sent_to", String(200)),
+    Column("raised_at", DateTime, nullable=False),
+    Column("cleared_at", DateTime),
+)
+
+# ST-4 int360_saved_view: a named address on the console a person keeps.
+int360_saved_view = Table(
+    "int360_saved_view", metadata,
+    Column("view_id", String(40), primary_key=True),
+    Column("name", String(120), nullable=False),
+    Column("query", String(1000)),
+    Column("owner", String(100)),
+    Column("created_at", DateTime, nullable=False),
+)

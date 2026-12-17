@@ -1,0 +1,29 @@
+# The schema registry as a file, for environments without a SCHEMA_REGISTRY table.
+# One entry per interface and version: the columns the contract promises, in order,
+# and when the version took effect. The registry reader compares each file's
+# header (as the loader recorded it) and each RAW table's columns against the
+# current version and reports drift. Illustrative entries; replace with the real
+# contracts. No host, owner or credential belongs here.
+contracts:
+  - interface: EOD_POSITIONS
+    version: 3
+    effective: 2026-09-01
+    raw_table: RAW_EOD_POSITIONS
+    columns: [ACCOUNT_NUMBER, TAXLOT_PORTFOLIO_ID, INSTRUMENT_ID, TRD_INSTRUMENT_ID, QUANTITY, MARKET_VALUE_LOCAL, CURRENCY_CD, PRICE_DATE]
+  - interface: RECCASHACTIVITIES
+    version: 2
+    effective: 2026-09-01
+    raw_table: RAW_REC_CASH_ACTIVITIES
+    columns: [ACCOUNT_NUMBER, CURRENCY, CASH_BALANCE_LOCAL, ACTIVITY_DATE, ACTIVITY_TYPE]
+  - interface: ACCOUNTS
+    version: 5
+    effective: 2026-10-15
+    raw_table: RAW_ACCOUNTS
+    columns: [ACCOUNT_NUMBER, ACCOUNT_DISPLAY_NAME, ACCOUNT_ID, ACCOUNT_BASE_CURRENCY, DEFAULT_DISPOSITION_METHOD, SERVICE_TIER, AMEND_SEQ]
+  - interface: UPCOMING_ACTIVITIES
+    version: 1
+    effective: 2026-09-01
+    raw_table: RAW_UPCOMING_ACTIVITIES
+    columns: [ASSET_ID, ACTION_TYPE, EX_DATE, PAY_DATE, RATIO]
+    accepted_values:
+      ACTION_TYPE: [DIVIDEND, SPLIT, MERGER, SPINOFF, RIGHTS, TENDER]

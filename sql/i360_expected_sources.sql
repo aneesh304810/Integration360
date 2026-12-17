@@ -1,0 +1,120 @@
+-- What Integration 360 reads, as the hub's Oracle control schema presents it.
+-- This is documentation in DDL form: the readers select these columns by name.
+-- FILE_SCHEMA_CONFIG and FILE_REGISTRY exist already (the loader's). The others
+-- are the hub's registries for the event, outbound and API channels and the
+-- listener, named here with the table names the service defaults to; override
+-- the names with I360_T_* if the hub calls them something else.
+-- Idempotent: each CREATE is guarded against ORA-00955. No data, no grants, no
+-- owner: run as the control-schema owner, then grant SELECT to the service user.
+
+-- ---- the listener's committed offsets, one row per topic and partition
+BEGIN EXECUTE IMMEDIATE '
+CREATE TABLE EVENT_OFFSET (
+  TOPIC            VARCHAR2(120) NOT NULL,
+  PARTITION_NO     NUMBER(5)     NOT NULL,
+  CONSUMER_GROUP   VARCHAR2(120),
+  COMMITTED_OFFSET NUMBER(19),
+  HEAD_OFFSET      NUMBER(19),
+  LAST_EVENT_TS    TIMESTAMP,
+  UPDATED_AT       TIMESTAMP,
+  CONSTRAINT PK_EVENT_OFFSET PRIMARY KEY (TOPIC, PARTITION_NO))';
+EXCEPTION WHEN OTHERS THEN IF SQLCODE != -955 THEN RAISE; END IF; END;
+/
+
+-- ---- the provider's system events (event 2 EDB: end-of-day complete; event 5: pricing complete)
+BEGIN EXECUTE IMMEDIATE '
+CREATE TABLE SYSTEM_EVENT (
+  EVENT_ID     VARCHAR2(40)  NOT NULL,
+  EVENT_NAME   VARCHAR2(40)  NOT NULL,
+  BATCH_DT     DATE          NOT NULL,
+  ONLINE_DT    DATE,
+  RECEIVED_AT  TIMESTAMP     NOT NULL,
+  CONSTRAINT PK_SYSTEM_EVENT PRIMARY KEY (EVENT_ID, BATCH_DT))';
+EXCEPTION WHEN OTHERS THEN IF SQLCODE != -955 THEN RAISE; END IF; END;
+/
+
+-- ---- micro-batch boxes, one per topic, partition and boundary
+BEGIN EXECUTE IMMEDIATE '
+CREATE TABLE MICRO_BATCH (
+  MICRO_BATCH_ID  VARCHAR2(60)  NOT NULL,
+  TOPIC           VARCHAR2(120) NOT NULL,
+  PARTITION_NO    NUMBER(5)     NOT NULL,
+  BUSINESS_DATE   DATE          NOT NULL,
+  STATUS          VARCHAR2(20)  NOT NULL,   -- OPEN | CLOSED | LOADED | FAILED
+  EVENT_COUNT     NUMBER(12),
+  GAP_COUNT       NUMBER(8),
+  FIRST_SEQUENCE  NUMBER(19),
+  LAST_SEQUENCE   NUMBER(19),
+  OPENED_AT       TIMESTAMP,
+  CLOSED_AT       TIMESTAMP,
+  ERROR_DETAIL    VARCHAR2(4000),
+  CONSTRAINT PK_MICRO_BATCH PRIMARY KEY (MICRO_BATCH_ID))';
+EXCEPTION WHEN OTHERS THEN IF SQLCODE != -955 THEN RAISE; END IF; END;
+/
+
+-- ---- outbound submissions and every status observation about them
+BEGIN EXECUTE IMMEDIATE '
+CREATE TABLE SUBMISSION (
+  SUBMISSION_ID   VARCHAR2(60)  NOT NULL,
+  LOADER_TYPE     VARCHAR2(60)  NOT NULL,
+  BUSINESS_DATE   DATE          NOT NULL,
+  GENERATED_AT    TIMESTAMP,
+  SUBMITTED_AT    TIMESTAMP,
+  CURRENT_STATUS  VARCHAR2(30),
+  TERMINAL        CHAR(1),
+  ROWS_SENT       NUMBER(12),
+  CONSTRAINT PK_SUBMISSION PRIMARY KEY (SUBMISSION_ID))';
+EXCEPTION WHEN OTHERS THEN IF SQLCODE != -955 THEN RAISE; END IF; END;
+/
+BEGIN EXECUTE IMMEDIATE '
+CREATE TABLE SUBMISSION_STATUS (
+  SUBMISSION_ID    VARCHAR2(60)  NOT NULL,
+  STATUS           VARCHAR2(30)  NOT NULL,
+  SOURCE           VARCHAR2(20)  NOT NULL,   -- callback | poll | detail_file
+  PROCESSED_COUNT  NUMBER(12),
+  REJECTED_COUNT   NUMBER(12),
+  MESSAGE_ID       VARCHAR2(80),
+  RECEIVED_AT      TIMESTAMP     NOT NULL)';
+EXCEPTION WHEN OTHERS THEN IF SQLCODE != -955 THEN RAISE; END IF; END;
+/
+
+-- ---- the gateway's call log (summaries only; never a request body)
+BEGIN EXECUTE IMMEDIATE '
+CREATE TABLE GATEWAY_LOG (
+  CALLED_AT         TIMESTAMP     NOT NULL,
+  METHOD            VARCHAR2(10),
+  ROUTE             VARCHAR2(400),
+  CALLER            VARCHAR2(120),
+  REQUEST_SUMMARY   VARCHAR2(400),
+  HTTP_STATUS       NUMBER(3),
+  RESPONSE_SUMMARY  VARCHAR2(400),
+  LATENCY_MS        NUMBER(8),
+  DECISION          VARCHAR2(20),            -- ALLOW | DENY | REJECT
+  SUBMISSION_ID     VARCHAR2(60),
+  MESSAGE_ID        VARCHAR2(80),
+  CORRELATION_ID    VARCHAR2(120))';
+EXCEPTION WHEN OTHERS THEN IF SQLCODE != -955 THEN RAISE; END IF; END;
+/
+
+-- ---- interface contracts by version (the service can read these from config/schema_registry.yml instead)
+BEGIN EXECUTE IMMEDIATE '
+CREATE TABLE SCHEMA_REGISTRY (
+  INTERFACE     VARCHAR2(60)   NOT NULL,
+  VERSION       NUMBER(5)      NOT NULL,
+  EFFECTIVE_DT  DATE,
+  RAW_TABLE     VARCHAR2(60),
+  COLUMNS_CSV   VARCHAR2(4000) NOT NULL,
+  ACCEPTED_JSON VARCHAR2(4000),
+  CONSTRAINT PK_SCHEMA_REGISTRY PRIMARY KEY (INTERFACE, VERSION))';
+EXCEPTION WHEN OTHERS THEN IF SQLCODE != -955 THEN RAISE; END IF; END;
+/
+
+-- ---- the business date gate: PENDING until the event arm or the file arm is satisfied, then TRIGGER, then CLOSED
+BEGIN EXECUTE IMMEDIATE '
+CREATE TABLE DATE_CONTROL (
+  BUSINESS_DATE  DATE         NOT NULL,
+  STATUS         VARCHAR2(20) NOT NULL,
+  CLOSED_AT      TIMESTAMP,
+  CONSTRAINT PK_DATE_CONTROL PRIMARY KEY (BUSINESS_DATE))';
+EXCEPTION WHEN OTHERS THEN IF SQLCODE != -955 THEN RAISE; END IF; END;
+/

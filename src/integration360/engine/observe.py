@@ -1,0 +1,116 @@
+"""The observation cycle: pull what the pull-mode sources have, read every source
+for each business date in scope, correlate, compute the verdicts, the
+reconciliation, the gaps, the divergences and the drift, store the snapshots
+and the rollups, and raise or clear alerts. One function, called by the
+scheduler and by the CLI."""
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime, timedelta
+
+from ..adapters import Sources, drift as schema_drift
+from ..config import Settings, settings
+from ..ingest.write import ingest_airflow, ingest_dbt
+from ..services.correlation import correlate
+from ..store import repo
+from . import alerts as alert_eval
+from .cadence import baseline, divergence
+from .gaps import detect
+from .gate import evaluate as gate_eval
+from .rollups import rollup
+from .summary import history
+from .verdicts import compute
+
+log = logging.getLogger("integration360.observe")
+
+
+def business_dates(today: date | None = None, back: int = 1) -> list[str]:
+    """Today and the previous `back` business days (weekdays)."""
+    d = today or datetime.utcnow().date()
+    out = []
+    while len(out) < back + 1:
+        if d.weekday() < 5:
+            out.append(d.isoformat())
+        d -= timedelta(days=1)
+    return list(reversed(out))
+
+
+def pull(src: Sources, since: datetime) -> dict:
+    """Pull mode: Airflow over its API, dbt from its artifacts. Push mode leaves nothing to do here."""
+    n_air = n_dbt = 0
+    if src.airflow.available:
+        for ev in src.airflow.pull(since):
+            try:
+                ingest_airflow(ev); n_air += 1
+            except ValueError:
+                continue
+    if src.dbt.available:
+        for payload in src.dbt.pull(since):
+            try:
+                ingest_dbt(payload); n_dbt += 1
+            except ValueError:
+                continue
+    return {"airflow_events": n_air, "dbt_runs": n_dbt}
+
+
+def observe(src: Sources, dates: list[str], s: Settings | None = None, now: datetime | None = None, raise_alerts: bool = True) -> dict:
+    s = s or settings()
+    now = now or datetime.utcnow()
+    runs, tasks, tests = repo.recent(max(3, len(dates) + 2))
+    configs = src.control.configs() if src.control.available else []
+    stale = src.control.stale(s.stale_minutes, now) if src.control.available else []
+    all_verdicts, all_gaps, all_div, all_recon, all_gates = [], [], [], {}, {}
+    for bd in dates:
+        registry = src.control.registry(bd) if src.control.available else []
+        subs = src.loaders.submissions(bd, now) if src.loaders.available else []
+        boxes = src.events.boxes(bd, now) if src.events.available else []
+        calls = src.gateway.calls(bd) if src.gateway.available else []
+        listener = src.events.listener(now, s.listener_stall_minutes) if src.events.available else []
+        sys_events = src.events.system_events(bd) if src.events.available else []
+        gate = gate_eval(s, bd, boxes, sys_events, configs, registry, src.control.date_control(bd) if src.control.available else None)
+        held, seen_models = [], set()
+        if src.hub.available:
+            for p in s.pipelines:
+                for m in p.staging:
+                    if m.lower() in seen_models:      # two pipelines may share a staging model; read it once
+                        continue
+                    seen_models.add(m.lower())
+                    h = src.hub.held(m, bd)
+                    if h and h.get("held_rows"):
+                        held.append(h)
+        contexts = [correlate(p, bd, runs=runs, tasks=tasks, tests=tests, registry=registry, held=held, submissions=subs, boxes=boxes, calls=calls,
+                              listener=listener, system_events=sys_events, gate=gate) for p in s.pipelines]
+        all_gates[bd] = gate
+        verdicts = [compute(s, ctx, configs, now) for ctx in contexts]
+        for v in verdicts:
+            repo.save_verdict(v)
+        for r in rollup(verdicts, bd):
+            repo.save_rollup(r)
+        from .reconciler import reconcile
+        all_recon[bd] = {ctx["pipeline"].dag_id: reconcile(ctx) for ctx in contexts}
+        landing = src.landing.files() if src.landing.available else []
+        all_gaps += detect(s, bd, contexts, configs, stale if bd == dates[-1] else [], now, landing=landing, registry=registry)
+        all_verdicts += verdicts
+    # divergence against each pipeline's own history
+    hist = history(runs, tasks, tests, verdicts=repo.verdicts(days=45))
+    for v in all_verdicts:
+        rows = hist.get(v["dag_id"]) or []
+        today = next((r for r in rows if r.get("business_date") == v["business_date"]), None)
+        base = baseline([r for r in rows if r.get("business_date") != v["business_date"]])
+        if today:
+            for d in divergence(today, base):
+                all_div.append({**d, "dag_id": v["dag_id"], "business_date": v["business_date"],
+                                "message": f"{v.get('pipeline_id') or v['dag_id']}: {d['measure']} {d['today']} against usual {d['usual']} ({d['direction']})"})
+    # schema drift: the RAW table against the current contract
+    drifts = []
+    if src.registry.available and src.control.available:
+        for c in src.registry.contracts():
+            if c.get("raw_table"):
+                d = schema_drift(c, src.control.raw_columns(c["raw_table"]))
+                if d:
+                    drifts.append(d)
+    raised = alert_eval.evaluate(all_verdicts, all_gaps, all_div, drifts) if raise_alerts else []
+    out = {"dates": dates, "verdicts": all_verdicts, "gaps": all_gaps, "divergences": all_div, "drifts": drifts, "alerts_raised": raised, "recon": all_recon, "gates": all_gates,
+           "sources": src.status(), "computed_at": now.isoformat()}
+    log.info("observed %s: %d verdicts, %d gaps, %d divergences, %d drifts, %d alerts", dates, len(all_verdicts), len(all_gaps), len(all_div), len(drifts), len(raised))
+    return out

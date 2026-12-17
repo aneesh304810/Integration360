@@ -1,0 +1,61 @@
+"""The source adapters (the ADP plane). Each reads one source and nothing else;
+no SQL join spans two of them. `build()` wires the real ones from settings;
+tests build them around fakes."""
+from __future__ import annotations
+
+from ..config import Settings, settings
+from .airflow_reader import AirflowReader
+from .dbt_results_reader import DbtResultsReader
+from .error_reader import classify, taxonomy
+from .event_reader import EventReader
+from .gateway_reader import GatewayReader, stats as gateway_stats
+from .hub_reader import HubReader
+from .inbox_reader import InboxReader
+from .landing_trailer_reader import LandingTrailerReader
+from .loader_status_reader import LoaderStatusReader
+from .oracle import FakeSource, OracleSource, Source, default_source
+from .oracle_control_reader import OracleControlReader
+from .schema_registry_reader import SchemaRegistryReader, drift, unknown_codes
+
+__all__ = ["AirflowReader", "DbtResultsReader", "EventReader", "GatewayReader", "HubReader", "InboxReader", "LandingTrailerReader", "LoaderStatusReader",
+           "OracleControlReader", "SchemaRegistryReader", "FakeSource", "OracleSource", "Source", "Sources", "build", "classify", "taxonomy", "drift",
+           "unknown_codes", "gateway_stats"]
+
+
+class Sources:
+    """Every adapter the engine and the API use, built once."""
+
+    def __init__(self, source: Source, s: Settings | None = None, airflow: AirflowReader | None = None, dbt: DbtResultsReader | None = None,
+                 gateway: GatewayReader | None = None, registry: SchemaRegistryReader | None = None, landing: LandingTrailerReader | None = None):
+        s = s or settings()
+        import os
+        self.control = OracleControlReader(source)
+        self.hub = HubReader(source, s.oracle_schema)
+        self.loaders = LoaderStatusReader(source)
+        self.events = EventReader(source)
+        self.gateway = gateway or GatewayReader(source, s.gateway_url, s.gateway_token)
+        self.registry = registry or SchemaRegistryReader(source if not s.schema_registry_file else None, s.schema_registry_file)
+        self.airflow = airflow or AirflowReader(s.airflow_url, s.airflow_user, s.airflow_password, s.airflow_token)
+        self.dbt = dbt or DbtResultsReader(s.dbt_artifacts)
+        self.landing = landing or LandingTrailerReader(os.environ.get("I360_LANDING_FOLDER", "").strip())
+        self.inbox = InboxReader()
+        self.source = source
+
+    def status(self) -> dict:
+        """Which sources are connected, for /health and the estate board."""
+        return {
+            "oracle_control": {"available": self.control.available, "reason": getattr(self.source, "reason", "")},
+            "hub_exceptions": {"available": self.hub.available, "reason": getattr(self.source, "reason", "")},
+            "loader_status": {"available": self.loaders.available, "reason": getattr(self.source, "reason", "")},
+            "events": {"available": self.events.available, "reason": getattr(self.source, "reason", "")},
+            "gateway": {"available": self.gateway.available, "reason": self.gateway.reason},
+            "schema_registry": {"available": self.registry.available, "reason": self.registry.reason},
+            "airflow": {"available": self.airflow.available, "reason": self.airflow.reason or ("" if self.airflow.available else "AIRFLOW_API_URL not set: push mode only")},
+            "dbt_artifacts": {"available": self.dbt.available, "reason": self.dbt.reason or ("" if self.dbt.available else "I360_DBT_ARTIFACTS not set: push mode only")},
+            "landing": {"available": self.landing.available, "reason": "" if self.landing.available else "I360_LANDING_FOLDER not mounted"},
+            "inbox": {"available": False, "reason": self.inbox.reason},
+        }
+
+
+def build(s: Settings | None = None) -> Sources:
+    return Sources(default_source(), s)

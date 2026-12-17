@@ -1,0 +1,149 @@
+"""Settings from the environment and the pipelines file. Nothing here holds a value
+that should not be in a log: credentials are read where they are used and never
+repeated back by the API."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+@dataclass(frozen=True)
+class Pipeline:
+    id: str
+    dag_id: str
+    name: str
+    channel: str                      # file | event | api | outbound
+    domain: str = "Non-accounting"
+    interfaces: tuple[str, ...] = ()  # FILE_SCHEMA_CONFIG.FILE_NAME values expected (file channel)
+    staging: tuple[str, ...] = ()     # dbt staging models carrying DQ_STATUS_CD
+    topic: str = ""                   # event channel
+    route: str = ""                   # api channel
+    loader: str = ""                  # outbound channel: the loader type in the submission registry
+    sla: str = ""                     # "HH:MM" local time the pipeline should have closed by
+
+    @property
+    def accounting(self) -> bool:
+        return self.domain.lower().startswith("acc")
+
+
+@dataclass
+class Settings:
+    store_url: str = "sqlite:///./integration360.db"
+    oracle_dsn: str = ""
+    oracle_user: str = ""
+    oracle_password: str = ""
+    oracle_schema: str = ""
+    tables: dict = field(default_factory=dict)
+    airflow_url: str = ""
+    airflow_user: str = ""
+    airflow_password: str = ""
+    airflow_token: str = ""
+    dbt_artifacts: str = ""
+    gateway_url: str = ""
+    gateway_token: str = ""
+    schema_registry_file: str = ""
+    pipelines_file: str = "config/pipelines.yml"
+    webhook_secret: str = ""
+    ingest_token: str = ""
+    observe_every_s: int = 300
+    stale_minutes: int = 90
+    timezone: str = "America/New_York"
+    alert_webhook: str = ""
+    gate_system_event: str = "EDB"      # the system event that says the provider finished producing the day (event 2, batch-date flip)
+    listener_stall_minutes: int = 20    # a partition with lag and no envelope for this long is stalled
+    pipelines: list[Pipeline] = field(default_factory=list)
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        s = cls(
+            store_url=env("I360_STORE_URL", "sqlite:///./integration360.db"),
+            oracle_dsn=env("I360_ORACLE_DSN"), oracle_user=env("I360_ORACLE_USER"), oracle_password=env("I360_ORACLE_PASSWORD"),
+            oracle_schema=env("I360_ORACLE_SCHEMA"),
+            tables={
+                "file_schema_config": env("I360_T_FILE_SCHEMA_CONFIG", "FILE_SCHEMA_CONFIG"),
+                "file_registry": env("I360_T_FILE_REGISTRY", "FILE_REGISTRY"),
+                "submission": env("I360_T_SUBMISSION", "SUBMISSION"),
+                "submission_status": env("I360_T_SUBMISSION_STATUS", "SUBMISSION_STATUS"),
+                "micro_batch": env("I360_T_MICRO_BATCH", "MICRO_BATCH"),
+                "gateway_log": env("I360_T_GATEWAY_LOG", "GATEWAY_LOG"),
+                "schema_registry": env("I360_T_SCHEMA_REGISTRY", "SCHEMA_REGISTRY"),
+                "date_control": env("I360_T_DATE_CONTROL", "DATE_CONTROL"),
+                "event_offset": env("I360_T_EVENT_OFFSET", "EVENT_OFFSET"),
+                "system_event": env("I360_T_SYSTEM_EVENT", "SYSTEM_EVENT"),
+            },
+            airflow_url=env("AIRFLOW_API_URL").rstrip("/"), airflow_user=env("AIRFLOW_API_USER"), airflow_password=env("AIRFLOW_API_PASSWORD"),
+            airflow_token=env("AIRFLOW_API_TOKEN"), dbt_artifacts=env("I360_DBT_ARTIFACTS"),
+            gateway_url=env("I360_GATEWAY_URL").rstrip("/"), gateway_token=env("I360_GATEWAY_TOKEN"),
+            schema_registry_file=env("I360_SCHEMA_REGISTRY_FILE"), pipelines_file=env("I360_PIPELINES_FILE", "config/pipelines.yml"),
+            webhook_secret=env("I360_WEBHOOK_SECRET"), ingest_token=env("I360_INGEST_TOKEN"),
+            observe_every_s=int(env("I360_OBSERVE_EVERY_S", "300") or 0), stale_minutes=int(env("I360_STALE_MINUTES", "90") or 90),
+            timezone=env("I360_TIMEZONE", "America/New_York"), alert_webhook=env("I360_ALERT_WEBHOOK"),
+            gate_system_event=env("I360_GATE_SYSTEM_EVENT", "EDB"), listener_stall_minutes=int(env("I360_LISTENER_STALL_MINUTES", "20") or 20),
+        )
+        s.pipelines = load_pipelines(s.pipelines_file)
+        return s
+
+    @property
+    def tz(self) -> ZoneInfo:
+        try:
+            return ZoneInfo(self.timezone)
+        except Exception:  # noqa: BLE001
+            return ZoneInfo("UTC")
+
+    def pipeline(self, dag_id: str) -> Pipeline | None:
+        return next((p for p in self.pipelines if p.dag_id == dag_id or p.id == dag_id), None)
+
+    def sla_deadline(self, p: Pipeline, business_date: str) -> datetime | None:
+        """The local-time deadline for a pipeline on a business date, as a naive UTC datetime, or None."""
+        if not p.sla:
+            return None
+        hh, mm = (int(x) for x in p.sla.split(":")[:2])
+        bd = date.fromisoformat(business_date)
+        # pipelines that run overnight close on the next calendar day
+        day = bd + timedelta(days=1) if p.channel in ("file", "outbound") else bd
+        local = datetime.combine(day, time(hh, mm), tzinfo=self.tz)
+        return local.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+
+
+def load_pipelines(path: str) -> list[Pipeline]:
+    p = Path(path)
+    if not p.is_absolute():
+        p = ROOT / p
+    if not p.exists():
+        return []
+    doc = yaml.safe_load(p.read_text()) or {}
+    out = []
+    for row in doc.get("pipelines") or []:
+        out.append(Pipeline(
+            id=str(row["id"]), dag_id=str(row.get("dag_id") or row["id"]), name=str(row.get("name") or row["id"]),
+            channel=str(row.get("channel") or "file"), domain=str(row.get("domain") or "Non-accounting"),
+            interfaces=tuple(str(x) for x in (row.get("interfaces") or [])), staging=tuple(str(x) for x in (row.get("staging") or [])),
+            topic=str(row.get("topic") or ""), route=str(row.get("route") or ""), loader=str(row.get("loader") or ""), sla=str(row.get("sla") or ""),
+        ))
+    return out
+
+
+_settings: Settings | None = None
+
+
+def settings() -> Settings:
+    global _settings
+    if _settings is None:
+        _settings = Settings.from_env()
+    return _settings
+
+
+def reset_settings(s: Settings | None = None) -> None:
+    global _settings
+    _settings = s

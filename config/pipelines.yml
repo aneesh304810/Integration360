@@ -1,0 +1,92 @@
+# What Integration 360 expects of each business date. One entry per pipeline
+# (an Airflow DAG, or a dbt project run as one), grouped by channel. The
+# interfaces are the logical file names in FILE_SCHEMA_CONFIG; the sla is the
+# local time by which the pipeline should have closed. Names here are the hub's
+# own identifiers: no host, schema owner or credential ever belongs in this file.
+timezone: America/New_York
+pipelines:
+  - id: file-pos
+    dag_id: swp_positions_processing
+    name: End-of-day positions
+    channel: file
+    domain: Accounting
+    interfaces: [EOD_POSITIONS, EODPOSVALAGGR]
+    staging: [stg_eod_positions]
+    sla: "06:30"
+  - id: file-cash
+    dag_id: swp_cash_processing
+    name: Cash balances
+    channel: file
+    domain: Accounting
+    interfaces: [RECCASHACTIVITIES, CUSTODYNOSTROPOSITIONS]
+    staging: [stg_cash_activity]
+    sla: "06:30"
+  - id: file-fee
+    dag_id: swp_fee_accrual
+    name: Fee accrual
+    channel: file
+    domain: Accounting
+    interfaces: [FEECOMPUTATION, FEEGROUP, FEEPACKAGERULE, FEEPACKAGEUSAGE]
+    staging: [stg_fee_accrual]
+    sla: "07:00"
+  - id: file-acct
+    dag_id: swp_account_processing
+    name: Accounts and clients
+    channel: file
+    domain: Non-accounting
+    interfaces: [ACCOUNTS, ACCOUNTOPTIONALFIELDS, CLIENTS, CLIENTACCOUNTLINK, CONTACTDETAILS, RELATIONSHIPS]
+    staging: [stg_account, stg_account_optional_field, stg_portfolio]
+    sla: "06:00"
+  - id: file-ca
+    dag_id: swp_corporate_actions
+    name: Corporate actions
+    channel: file
+    domain: Non-accounting
+    interfaces: [UPCOMING_ACTIVITIES]
+    staging: [stg_corporate_action]
+    sla: "06:00"
+  - id: file-taxlot
+    dag_id: swp_taxlots_processing
+    name: Tax lots
+    channel: file
+    domain: Accounting
+    interfaces: [TAXLOTS]
+    staging: [stg_taxlot]
+    sla: "06:45"
+  - id: evt-txn
+    dag_id: swp_transactions_events
+    name: Intraday transactions
+    channel: event
+    domain: Accounting
+    topic: sdc.transactions
+    staging: [stg_transaction_header, stg_transaction_detail]
+    sla: "18:30"
+  - id: evt-acct
+    dag_id: swp_account_events
+    name: Account changes
+    channel: event
+    domain: Non-accounting
+    topic: sdc.accounts
+    staging: [stg_account]
+    sla: "18:30"
+  - id: api-status
+    dag_id: loader_status_callback
+    name: Loader status callback
+    channel: api
+    domain: Non-accounting
+    route: /integration/v1/submissions/{id}/status
+    sla: "23:00"
+  - id: out-fee
+    dag_id: swp_fee_loader_outbound
+    name: Fee file to billing
+    channel: outbound
+    domain: Accounting
+    loader: FEE_LOADER
+    sla: "09:00"
+  - id: out-model
+    dag_id: swp_modelalloc_loader_outbound
+    name: Model allocation instructions
+    channel: outbound
+    domain: Non-accounting
+    loader: MODELALLOC_LOADER
+    sla: "10:00"

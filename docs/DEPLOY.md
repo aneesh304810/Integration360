@@ -1,0 +1,52 @@
+# Deploying
+
+## Image
+
+`deploy/Dockerfile` builds a non-root image with the Oracle driver. The store
+defaults to SQLite on the `/data` volume; set `I360_STORE_URL` to Oracle before
+running more than one replica.
+
+## OpenShift
+
+`deploy/openshift/integration360.yaml` carries a Secret, a ConfigMap, a
+Deployment, a PVC, a Service and a Route, with placeholders in angle brackets.
+Mount read-only, when they exist: the dbt artifacts volume (so the service can
+pull run results) and the landing folder (so it can read trailers and spot
+unclaimed files). Both are optional.
+
+The service user on Oracle needs SELECT on the control schema's tables listed
+in `sql/i360_expected_sources.sql` and on the staging models it is asked to
+count. Nothing else.
+
+## Three ways in from the pipelines
+
+1. **Airflow callbacks** (`integration/airflow/i360_callbacks.py`): add to
+   `default_args` and to the DAG; posts one small record per task and run
+   outcome, signed with `I360_WEBHOOK_SECRET` or a bearer token.
+2. **dbt post-run** (`integration/dbt/i360_post_run.py`): the step after
+   `dbt build`, posts run_results with a slim manifest.
+3. **The event listener** (`integration/logging/`): the task pods write JSON
+   events to stdout; the cluster log forwarder sends the stream to Splunk and to
+   this service's HEC-compatible endpoint. The example forwarder in
+   `clusterlogforwarder-sink.example.yaml` adds the second output; the token in
+   its Secret is the service's `I360_INGEST_TOKEN`. The pods need no change
+   beyond the contract library, and the loader's existing EVENT lines are
+   already understood.
+
+Pull mode (`AIRFLOW_API_URL`, `I360_DBT_ARTIFACTS`) is the fallback when none
+of the three can be wired yet, and a check on them when they can.
+
+## Checks after deployment
+
+```
+GET /integration360/health      ok, which sources are connected and why not
+GET /integration360/sources     the same, in full
+POST /integration360/observe    one cycle now; the verdicts and gaps it produced
+GET /integration360/estate      the board for today
+```
+
+## What must not happen
+
+No hostname, schema owner, credential or client value in this repository, in a
+ConfigMap committed here, or in an event. Secrets through the Secret object.
+The service reads Oracle read-only; grant nothing else.

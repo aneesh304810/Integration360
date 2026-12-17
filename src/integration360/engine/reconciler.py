@@ -1,0 +1,27 @@
+"""ENG-3 cross_channel_reconciler: promised against loaded against passed, per
+interface and date. Promised is the trailer count the loader recorded, loaded is
+RAW_ROW_COUNT, passed is the staging rows that are not held. A gap anywhere is a
+number on the page, not a surprise. The outbound side: rows sent against rows
+accepted and rejected as the provider reported them."""
+from __future__ import annotations
+
+
+def reconcile(ctx: dict) -> list[dict]:
+    p = ctx["pipeline"]
+    out = []
+    held_by_model = {str(h.get("model") or "").lower(): h for h in ctx.get("held") or []}
+    for r in ctx.get("registry") or []:
+        promised, loaded = r.get("trailer_row_count"), r.get("raw_row_count")
+        held = sum(int(h.get("held_rows") or 0) for h in held_by_model.values())
+        staged = sum(int(h.get("total_rows") or 0) for h in held_by_model.values()) or None
+        row = {"interface": r.get("file_name"), "status": r.get("status"), "promised": promised, "loaded": loaded, "staged": staged,
+               "held": held if held_by_model else None, "passed": (staged - held) if staged is not None else None,
+               "load_gap": (int(promised) - int(loaded)) if promised is not None and loaded is not None else None, "ok": None}
+        row["ok"] = (row["load_gap"] == 0) if row["load_gap"] is not None else (r.get("status") == "ARCHIVED")
+        out.append(row)
+    for x in ctx.get("submissions") or []:
+        sent, acc, rej = x.get("rows_sent"), x.get("accepted"), x.get("rejected")
+        gap = (int(sent) - int(acc or 0) - int(rej or 0)) if sent is not None and (acc is not None or rej is not None) else None
+        out.append({"interface": f"{p.loader or 'submission'} {x.get('submission_id')}", "status": x.get("current_status"), "promised": sent, "loaded": acc,
+                    "staged": None, "held": rej, "passed": acc, "load_gap": gap, "ok": (gap == 0) if gap is not None else x.get("terminal")})
+    return out
