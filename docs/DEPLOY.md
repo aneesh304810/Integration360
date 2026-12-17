@@ -18,6 +18,19 @@ The service user on Oracle needs SELECT on the control schema's tables listed
 in `sql/i360_expected_sources.sql` and on the staging models it is asked to
 count. Nothing else.
 
+## Connectors
+
+Run `integration360 admin` once on a workstation or in the pod to enter each
+connector's address, user id and password; it tests each connection and
+writes the secrets file. In OpenShift the same keys go into the Secret object
+(see the manifest); the `/integration360/admin` page then shows the state of
+every connector and tests them, but writes only where the secrets file is
+writable. The Airflow metadata database is the cheapest source of runs and
+tasks: give the service a read-only user on a replica
+(`AIRFLOW_DB_URL`, driver `postgresql+psycopg`, installed with
+`pip install "integration360[airflowdb]"`). The REST API is then needed only
+for the one error line of a failed task; the listener supplies it as well.
+
 ## Three ways in from the pipelines
 
 1. **Airflow callbacks** (`integration/airflow/i360_callbacks.py`): add to

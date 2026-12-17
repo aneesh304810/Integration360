@@ -1,0 +1,117 @@
+"""ADP-2b airflow_db_reader: the Airflow metadata database, read-only, ideally a
+replica. Reads dag_run and task_instance and yields the same callback-shaped
+events the REST reader does, so the ingest path is one. Cheaper than the API
+(no pagination, no per-run calls) and needs no Airflow user, only a database
+user with SELECT on two tables. What it cannot give: log text, so a failed
+task's one error line comes from the REST reader when one is configured, or
+from the listener's events. Works with Airflow 2.x (execution_date) and 3.x
+(logical_date); nothing in `conf` is unpickled, the business date comes from
+the run's conf only when it is plain JSON."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine
+
+from ..services.redactor import redact
+
+
+class AirflowDbReader:
+    def __init__(self, url: str, dags: list[str] | None = None, rest=None, business_date_key: str = "business_date"):
+        self.url, self.dags, self.rest, self.bd_key = (url or "").strip(), dags or [], rest, business_date_key
+        self.reason = ""
+        self._engine: Engine | None = None
+        self._cols: dict[str, set] = {}
+
+    @property
+    def available(self) -> bool:
+        return bool(self.url)
+
+    def engine(self) -> Engine:
+        if self._engine is None:
+            self._engine = create_engine(self.url, pool_pre_ping=True, future=True)
+        return self._engine
+
+    def _columns(self, table: str) -> set:
+        if table not in self._cols:
+            from sqlalchemy import inspect
+            try:
+                self._cols[table] = {c["name"] for c in inspect(self.engine()).get_columns(table)}
+            except Exception as e:  # noqa: BLE001
+                self.reason = redact(f"{type(e).__name__}: {e}", 200)
+                self._cols[table] = set()
+        return self._cols[table]
+
+    def ping(self) -> dict:
+        try:
+            with self.engine().connect() as c:
+                n = c.execute(text("SELECT COUNT(*) FROM dag_run WHERE start_date >= :since"), {"since": datetime.now(timezone.utc) - timedelta(days=1)}).scalar()
+            return {"ok": True, "detail": f"connected; {n} DAG run(s) in the last day"}
+        except Exception as e:  # noqa: BLE001
+            self.reason = redact(f"{type(e).__name__}: {e}", 200)
+            return {"ok": False, "detail": self.reason}
+
+    def pull(self, since: datetime, log_tail: int = 4000) -> list[dict]:
+        if not self.available:
+            return []
+        rc, tc = self._columns("dag_run"), self._columns("task_instance")
+        if not rc or not tc:
+            return []
+        date_col = "logical_date" if "logical_date" in rc else "execution_date"
+        upd = "updated_at" if "updated_at" in rc else "start_date"
+        conf_col = ", conf" if "conf" in rc else ""
+        events: list[dict] = []
+        since_naive = since.replace(tzinfo=None) if since.tzinfo else since
+        try:
+            with self.engine().connect() as c:
+                runs = c.execute(text(f"SELECT dag_id, run_id, state, start_date, end_date, {date_col} AS logical_date{conf_col} FROM dag_run "
+                                      f"WHERE {upd} >= :since" + (" AND dag_id IN :dags" if self.dags else "") + f" ORDER BY {upd}"),
+                                 {"since": since_naive, **({"dags": tuple(self.dags)} if self.dags else {})}).mappings().all() if not self.dags else \
+                       c.execute(text(f"SELECT dag_id, run_id, state, start_date, end_date, {date_col} AS logical_date{conf_col} FROM dag_run WHERE {upd} >= :since ORDER BY {upd}"),
+                                 {"since": since_naive}).mappings().all()
+                runs = [r for r in runs if not self.dags or r["dag_id"] in self.dags]
+                for r in runs:
+                    bd = _bd_from_conf(r.get("conf"), self.bd_key)
+                    events.append({"kind": "run", "dag_id": r["dag_id"], "run_id": r["run_id"], "state": r["state"], "start_date": _iso(r["start_date"]),
+                                   "end_date": _iso(r["end_date"]), "logical_date": _iso(r["logical_date"]), "business_date": bd})
+                    tis = c.execute(text("SELECT task_id, map_index, state, try_number, start_date, end_date, duration FROM task_instance WHERE dag_id = :d AND run_id = :r ORDER BY start_date"),
+                                    {"d": r["dag_id"], "r": r["run_id"]}).mappings().all()
+                    for ti in tis:
+                        err = None
+                        if ti["state"] in ("failed", "up_for_retry") and self.rest is not None and getattr(self.rest, "available", False):
+                            try:
+                                with self.rest._client() as rc_:
+                                    err = self.rest._log_error(rc_, r["dag_id"], r["run_id"], {"task_id": ti["task_id"], "map_index": ti["map_index"], "try_number": ti["try_number"]}, log_tail)
+                            except Exception:  # noqa: BLE001
+                                err = None
+                        events.append({"kind": "task", "dag_id": r["dag_id"], "run_id": r["run_id"], "task_id": ti["task_id"], "map_index": ti["map_index"] if ti["map_index"] is not None else -1,
+                                       "state": ti["state"], "try_number": ti["try_number"], "start_date": _iso(ti["start_date"]), "end_date": _iso(ti["end_date"]),
+                                       "duration": ti["duration"], "log_url": None, "logical_date": _iso(r["logical_date"]), "business_date": bd, "run_state": r["state"], "error": err})
+        except Exception as e:  # noqa: BLE001
+            self.reason = redact(f"{type(e).__name__}: {e}", 200)
+        return events
+
+
+def _iso(v):
+    return v.isoformat() if isinstance(v, datetime) else (str(v) if v else None)
+
+
+def _bd_from_conf(conf, key: str):
+    """Only plain JSON conf is read; a pickled conf (Airflow 2.x) is left alone."""
+    if conf is None:
+        return None
+    if isinstance(conf, dict):
+        return conf.get(key)
+    if isinstance(conf, (bytes, bytearray)):
+        try:
+            conf = conf.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    if isinstance(conf, str) and conf.strip().startswith("{"):
+        try:
+            return (json.loads(conf) or {}).get(key)
+        except ValueError:
+            return None
+    return None

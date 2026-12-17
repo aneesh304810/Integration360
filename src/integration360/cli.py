@@ -18,9 +18,56 @@ def main(argv=None) -> int:
     pl.add_argument("--since-minutes", type=int, default=30)
     sub.add_parser("sources", help="which sources are connected")
     sub.add_parser("validate", help="check pipelines.yml, schema_registry.yml, taxonomy.yml and rules.yml against each other")
+    ad = sub.add_parser("admin", help="enter and test each connector's address, user id and password; writes the secrets file")
+    ad.add_argument("action", nargs="?", default="setup", choices=["setup", "test", "show"], help="setup (prompt), test (check all), show (masked values)")
+    ad.add_argument("--only", default="", help="comma-separated connector keys, e.g. oracle,airflow")
+    ad.add_argument("--file", default=None, help="the secrets file to write (default .env, or I360_SECRETS_FILE)")
     dp = sub.add_parser("ingest-dbt", help="post a dbt target folder into the store directly")
     dp.add_argument("--target", required=True); dp.add_argument("--dag", required=True); dp.add_argument("--business-date", default=None)
     a = ap.parse_args(argv)
+
+    if a.cmd == "admin":
+        from . import admin as adm
+        from pathlib import Path
+        path = Path(a.file) if a.file else adm.secrets_file()
+        adm.load_env_file(path)
+        from .config import reset_settings
+        reset_settings()
+        only = {k.strip() for k in a.only.split(",") if k.strip()}
+        conns = [c for c in adm.CONNECTORS if not only or c["key"] in only]
+        if a.action == "show":
+            for c in conns:
+                print(f"[{c['key']}] {c['title']}")
+                for f in c["fields"]:
+                    v = adm.current()[f["env"]]
+                    print(f"    {f['env']:28} {v or '(empty)'}")
+            return 0
+        if a.action == "test":
+            worst = 0
+            for c in conns:
+                r = adm.check(c["key"])
+                print(f"{r['state']:7} {c['key']:9} {r['detail']}")
+                worst = max(worst, 1 if r["state"] == "failed" else 0)
+            return worst
+        import getpass
+        print(f"Integration 360 connectors. Values go to {path} (owner read/write only, ignored by git). Enter to keep, '-' to clear.", file=sys.stderr)
+        for c in conns:
+            print(f"\n[{c['key']}] {c['title']}\n    {c['why']}", file=sys.stderr)
+            values = {}
+            for f in c["fields"]:
+                have = adm.current()[f["env"]]
+                shown = "(set)" if (f["secret"] and have) else (have or "(empty)")
+                prompt = f"    {f['label']} [{shown}]: "
+                v = getpass.getpass(prompt) if f["secret"] else input(prompt)
+                if v == "":
+                    continue
+                values[f["env"]] = "" if v == "-" else v
+            if values:
+                adm.apply(values, persist=True, path=path)
+            r = adm.check(c["key"])
+            print(f"    -> {r['state']}: {r['detail']}", file=sys.stderr)
+        print(f"\nwritten to {path}; start the service with `integration360 serve` or restart the pod", file=sys.stderr)
+        return 0
 
     if a.cmd == "validate":
         from .config import settings

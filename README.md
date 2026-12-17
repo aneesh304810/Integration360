@@ -44,6 +44,27 @@ callbacks (`integration/airflow/i360_callbacks.py`), the dbt post-run script
 hub's registries directly. With `AIRFLOW_API_URL` and `I360_DBT_ARTIFACTS` set
 it pulls as well. All three leave identical rows, so any mix is safe.
 
+## Connecting it: the admin
+
+```bash
+integration360 admin            # prompts for each connector's address, user id and password; secrets are not echoed;
+                                # each one is tested on the spot; values go to .env (owner read/write only, ignored by git)
+integration360 admin test       # re-test every connector
+integration360 admin show       # the values, secrets shown only as "set"
+```
+
+The same thing as a page: `/integration360/admin` shows every connector's
+state, takes the values, tests each one and applies it to the running service
+without a restart. Changes need `I360_ADMIN_TOKEN` (HTTP Basic, any user name,
+the token as the password); without it the page is read-only. On OpenShift the
+values belong in the Secret object; the page then reports but cannot write.
+
+Connectors: the service's store, the hub's Oracle control schema (read-only),
+the Airflow metadata database (a read replica, preferred for runs and tasks)
+and the Airflow REST API (for a failed task's log line), the dbt artifacts
+volume, the CP API gateway, the landing folder, the schema registry, the
+inbound signing secret and token, the alert webhook, and the admin token itself.
+
 ## The event listener
 
 The task pods write one JSON object per event to stdout (the worker log

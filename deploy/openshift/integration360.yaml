@@ -14,6 +14,8 @@ stringData:
   I360_ORACLE_PASSWORD: <from-vault>
   I360_INGEST_TOKEN: <shared-with-forwarder-and-callbacks>
   AIRFLOW_API_TOKEN: <optional>
+  AIRFLOW_DB_URL: <optional, postgresql+psycopg://<ro-user>:<password>@<replica-host>:5432/airflow>
+  I360_ADMIN_TOKEN: <optional, enables saving from the admin page>
 ---
 apiVersion: v1
 kind: ConfigMap

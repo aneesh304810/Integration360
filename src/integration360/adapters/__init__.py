@@ -4,6 +4,7 @@ tests build them around fakes."""
 from __future__ import annotations
 
 from ..config import Settings, settings
+from .airflow_db_reader import AirflowDbReader
 from .airflow_reader import AirflowReader
 from .dbt_results_reader import DbtResultsReader
 from .error_reader import classify, taxonomy
@@ -17,7 +18,7 @@ from .oracle import FakeSource, OracleSource, Source, default_source
 from .oracle_control_reader import OracleControlReader
 from .schema_registry_reader import SchemaRegistryReader, configs_from_contracts, drift, unknown_codes
 
-__all__ = ["AirflowReader", "DbtResultsReader", "EventReader", "GatewayReader", "HubReader", "InboxReader", "LandingTrailerReader", "LoaderStatusReader",
+__all__ = ["AirflowDbReader", "AirflowReader", "DbtResultsReader", "EventReader", "GatewayReader", "HubReader", "InboxReader", "LandingTrailerReader", "LoaderStatusReader",
            "OracleControlReader", "SchemaRegistryReader", "FakeSource", "OracleSource", "Source", "Sources", "build", "classify", "taxonomy", "drift",
            "unknown_codes", "gateway_stats", "configs_from_contracts"]
 
@@ -35,7 +36,9 @@ class Sources:
         self.events = EventReader(source)
         self.gateway = gateway or GatewayReader(source, s.gateway_url, s.gateway_token)
         self.registry = registry or SchemaRegistryReader(source if not s.schema_registry_file else None, s.schema_registry_file)
-        self.airflow = airflow or AirflowReader(s.airflow_url, s.airflow_user, s.airflow_password, s.airflow_token)
+        rest = AirflowReader(s.airflow_url, s.airflow_user, s.airflow_password, s.airflow_token)
+        # the metadata database wins for runs and tasks when configured; the REST reader still supplies the error line of a failed task
+        self.airflow = airflow or (AirflowDbReader(s.airflow_db_url, rest=rest if rest.available else None) if s.airflow_db_url else rest)
         self.dbt = dbt or DbtResultsReader(s.dbt_artifacts)
         self.landing = landing or LandingTrailerReader(os.environ.get("I360_LANDING_FOLDER", "").strip())
         self.inbox = InboxReader()
@@ -50,7 +53,8 @@ class Sources:
             "events": {"available": self.events.available, "reason": getattr(self.source, "reason", "")},
             "gateway": {"available": self.gateway.available, "reason": self.gateway.reason},
             "schema_registry": {"available": self.registry.available, "reason": self.registry.reason},
-            "airflow": {"available": self.airflow.available, "reason": self.airflow.reason or ("" if self.airflow.available else "AIRFLOW_API_URL not set: push mode only")},
+            "airflow": {"available": self.airflow.available, "reason": self.airflow.reason or ("" if self.airflow.available else "neither AIRFLOW_DB_URL nor AIRFLOW_API_URL set: push mode and the listener only"),
+                        "via": "metadata database" if isinstance(self.airflow, AirflowDbReader) else "REST API"},
             "dbt_artifacts": {"available": self.dbt.available, "reason": self.dbt.reason or ("" if self.dbt.available else "I360_DBT_ARTIFACTS not set: push mode only")},
             "landing": {"available": self.landing.available, "reason": "" if self.landing.available else "I360_LANDING_FOLDER not mounted"},
             "inbox": {"available": False, "reason": self.inbox.reason},

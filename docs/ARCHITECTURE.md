@@ -49,6 +49,8 @@ the correlation service, on (dag_id, business_date).
 |---|---|---|---|
 | ADP-1 | oracle_control_reader | `adapters/oracle_control_reader.py` | built; needs the Oracle DSN |
 | ADP-2 | airflow_reader | `adapters/airflow_reader.py` (REST v1 pull, error line from the log tail) | built; needs AIRFLOW_API_URL, else push and the listener |
+| ADP-2b | airflow_db_reader | `adapters/airflow_db_reader.py` (dag_run and task_instance from the metadata database, read-only replica) | built; needs AIRFLOW_DB_URL; preferred over the API for runs and tasks |
+| | connector admin | `admin.py`, `api/admin_router.py`, `integration360 admin` | built |
 | ADP-3 | hub_reader | `adapters/hub_reader.py` (held rows per staging model, bad rows by file row number) | built; needs the Oracle DSN |
 | ADP-4 | inbox_reader | `adapters/inbox_reader.py` | not owned (stub that says so) |
 | ADP-5 | dbt_results_reader | `adapters/dbt_results_reader.py` | built; needs I360_DBT_ARTIFACTS, else push |

@@ -24,6 +24,11 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 
 def create_app(sources: Sources | None = None, s: Settings | None = None, start_scheduler: bool = True) -> FastAPI:
+    if s is None and sources is None:
+        from .admin import load_env_file
+        from .config import reset_settings
+        if load_env_file():
+            reset_settings()
     s = s or settings()
     db.engine()
     src = sources or build(s)

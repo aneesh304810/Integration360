@@ -1,9 +1,9 @@
 from fastapi import APIRouter
 
-from . import channel_routers, estate_router, exception_router, health_router, ingest_router, listener_router, process_router
+from . import admin_router, channel_routers, estate_router, exception_router, health_router, ingest_router, listener_router, process_router
 
 api = APIRouter(prefix="/integration360")
-for r in (estate_router.router, channel_routers.router, process_router.router, exception_router.router, ingest_router.router, listener_router.router, health_router.router):
+for r in (estate_router.router, channel_routers.router, process_router.router, exception_router.router, ingest_router.router, listener_router.router, health_router.router, admin_router.router):
     api.include_router(r)
 
 # the HEC-compatible collector path lives at the root as well, exactly where a forwarder expects it
