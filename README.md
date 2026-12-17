@@ -27,6 +27,10 @@ seen, a landing file no configuration claims, a listener partition stalled, a
 transformation started before the files were in), schema drift, alerts, and
 rollups by channel and date.
 
+The whole picture, sources to readers, is drawn in `docs/architecture.svg`
+(`docs/architecture.png` is the same drawing rendered); `docs/ARCHITECTURE.md`
+walks through it plane by plane.
+
 ## Run it
 
 ```bash
