@@ -40,18 +40,28 @@ def _closure(nodes: list[dict], edges: list[dict], seed_models: set, up: bool = 
 
 def graph_for(s: Settings, src, dag_id: str | None, business_date: str, model: str | None = None, pipeline_id: str | None = None,
               focus: str | None = None, with_overlay: bool = True) -> dict:
-    man = repo.latest_manifest(dag_id)
-    if not man:
+    all_manifests = repo.lineage_manifests()
+    if not all_manifests:
         return {"available": False, "reason": "no dbt manifest has been read yet (mount the artifacts, post one to /ingest/manifest, or run dbt compile)",
                 "nodes": [], "edges": [], "focus": None, "stage_labels": STAGE_LABELS, "business_date": business_date}
-    nodes, edges = repo.lineage_graph(man["manifest_hash"])
-    by_model_name = {}
-    for n in nodes:
-        by_model_name.setdefault(str(n.get("model_name") or "").lower(), n["model"])
-    for uid in man.get("unresolved") or {}:          # a model with no resolvable columns still has a name
-        by_model_name.setdefault(uid.split(".")[-1].lower(), uid)
-    # ---- which models: the pipeline's staging models and everything they touch, or one model's neighbourhood, or all
     p = next((x for x in s.pipelines if x.id == pipeline_id or x.dag_id == pipeline_id), None) if pipeline_id else None
+    wanted = {model.lower()} if model else ({m.lower() for m in p.staging} if p and p.staging else set())
+    # the DAG's own manifest first, then any manifest that knows the models asked for (one dbt project may serve several DAGs)
+    ordered = [m for m in all_manifests if m.get("dag_id") == dag_id] + [m for m in all_manifests if m.get("dag_id") != dag_id]
+    man, nodes, edges, by_model_name = None, [], [], {}
+    for cand in ordered:
+        ns, es = repo.lineage_graph(cand["manifest_hash"])
+        names = {}
+        for n in ns:
+            names.setdefault(str(n.get("model_name") or "").lower(), n["model"])
+        for uid in cand.get("unresolved") or {}:          # a model with no resolvable columns still has a name
+            names.setdefault(uid.split(".")[-1].lower(), uid)
+        if man is None:
+            man, nodes, edges, by_model_name = cand, ns, es, names
+        if not wanted or wanted & set(names):
+            man, nodes, edges, by_model_name = cand, ns, es, names
+            break
+    # ---- which models: the pipeline's staging models and everything they touch, or one model's neighbourhood, or all
     seeds = set()
     if model:
         seeds = {by_model_name.get(model.lower()) or model}
