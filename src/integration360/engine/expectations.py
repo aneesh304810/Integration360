@@ -20,12 +20,14 @@ def deadline(s: Settings, p: Pipeline, business_date: str) -> datetime | None:
     return s.sla_deadline(p, business_date)
 
 
-def is_business_day(d) -> bool:
-    return d.weekday() < 5
+def is_business_day(d, s: Settings | None = None) -> bool:
+    if s is None:
+        return d.weekday() < 5
+    return d.weekday() not in s.weekend and d.isoformat() not in s.holidays
 
 
 def expected_today(s: Settings, business_date: str) -> list[Pipeline]:
     from datetime import date
-    if not is_business_day(date.fromisoformat(business_date)):
+    if not is_business_day(date.fromisoformat(business_date), s):
         return []
     return [p for p in s.pipelines]

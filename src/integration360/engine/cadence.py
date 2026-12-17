@@ -29,10 +29,10 @@ def baseline(history_rows: list[dict], n: int = 20) -> dict:
     return out
 
 
-def divergence(today: dict, base: dict, k: float = 3.0) -> list[dict]:
+def divergence(today: dict, base: dict, k: float = 3.0, min_dates: int = 5) -> list[dict]:
     """What is outside k MADs today: duration, close time, row count."""
     out = []
-    if base.get("dates", 0) < 5:
+    if base.get("dates", 0) < min_dates:
         return out
     if today.get("duration_s") and base.get("duration_s") is not None:
         d = float(today["duration_s"])

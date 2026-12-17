@@ -1,0 +1,110 @@
+# The rules Integration 360 judges by. Everything here can change without a code change; the validator
+# (`integration360 validate`, also run by the test suite) checks the files against each other.
+#
+# Files that make up the rule set:
+#   config/pipelines.yml        what each business date expects of each pipeline, by channel
+#   config/schema_registry.yml  one contract per interface: pattern, RAW table, columns, zero-row rule
+#   config/taxonomy.yml         every error code, its class, meaning and fix
+#   config/rules.yml            this file: thresholds, the calendar, the gate, domains, refused columns
+# Environment variables override what is here (I360_STALE_MINUTES, I360_LISTENER_STALL_MINUTES,
+# I360_GATE_SYSTEM_EVENT, I360_TIMEZONE), so a deployment can tune without editing the file.
+
+timezone: America/New_York
+
+# domains whose dates close only when everything promised is loaded, nothing fails, nothing is held
+# and nothing was rejected downstream; any other domain closes with held rows carried forward and visible
+accounting_domains: [Accounting]
+
+thresholds:
+  stale_registry_minutes: 90        # a registry row left in RECEIVED, VALIDATED or LOADING longer than this is a gap
+  listener_stall_minutes: 20        # a partition with lag and no envelope for this long is stalled
+  box_open_minutes: 60              # a micro-batch open longer than this raises a gap
+  submission_age_minutes: 240       # a submission with no terminal status older than this raises a gap
+  divergence_mads: 3                # how many median absolute deviations from the baseline count as divergence
+  baseline_dates: 20                # how many of the pipeline's last green dates form its baseline
+  minimum_baseline_dates: 5         # below this the divergence detector stays quiet
+
+gate:
+  system_event: EDB                 # the system event that completes the event arm (event 2, batch-date flip)
+  file_arm_frequency: DAILY         # the delivery frequency the file arm counts as expected
+
+calendar:
+  weekend: [SAT, SUN]
+  holidays:                         # dates on which nothing is expected; ISO dates
+    - 2026-12-25
+    - 2027-01-01
+
+# columns whose values identify a person or an account are never returned by the bad-rows sample, whatever
+# is asked for; matched as regular expressions against the column name, case-insensitive. Codes, flags,
+# amounts and the dates of business events are fine. Keep this wider than the catalog needs.
+sensitive_columns:
+  - ACCOUNT_NUMBER
+  - ACCT_NUM
+  - ACCOUNT_NAME
+  - DISPLAY_NAME
+  - _NAME$
+  - ^NAME$
+  - FIRST_NAME
+  - LAST_NAME
+  - MIDDLE_NAME
+  - SURNAME
+  - MAILING
+  - SALUTATION
+  - ADDRESS
+  - POSTAL
+  - POST_TOWN
+  - CITY
+  - EMAIL
+  - PHONE
+  - FAX
+  - TAX_ID
+  - TAXPAYER
+  - TAX_IDENTIFICATION
+  - TAX_ENTITY
+  - NATIONAL_INSURANCE
+  - PASSPORT
+  - DATE_OF_BIRTH
+  - BIRTH
+  - DECEASED
+  - IBAN
+  - ROUTING
+  - DESTINATION_ACCOUNT
+  - SWIFT
+  - BENEFICIARY
+  - ORIGINATOR
+  - LOGIN
+  - SSO_KEY
+  - GIIN
+  - LEGAL_ENTITY_IDENTIFIER
+  - HOUSEHOLD
+  - REGISTERED_CHARITY
+  - PENSION_FUND_REF
+  - PAYER_
+  - PAY_TO_RECIPIENT
+  - RECIPIENT_
+  - NARRATIVE
+  - NOTES
+  - REMARKS
+  - EXPLANATION
+  - JUSTIFICATION
+
+# the event listener's contract: the fields a task pod may put in an event, and the loader's own EVENT lines
+# the service understands as they are. Add a name here when a loader or runner starts emitting a new one.
+events:
+  allowed_fields: [event_id, ts, correlation_id, business_date, target_system, dag_id, run_id, task_id, try_number, map_index,
+                   event, status, duration_ms, error_code, detail, unique_id, failures, rows, column_name, test_name]
+  loader_events:
+    files_discovered: success
+    unmatched_file_detected: warning
+    multiple_active_patterns_match: failed
+    invalid_business_date: failed
+    files_quarantined: failed
+    quarantine_move_failed: failed
+    raw_rows_loaded: success
+    files_loaded: success
+    archive_failed: warning
+    archive_recovered: success
+    duplicate_file_skipped: skipped
+    active_or_stale_registry_state: warning
+    quarantined_file_reprocessed: success
+    failed_file_reprocessed: success

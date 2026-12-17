@@ -17,9 +17,19 @@ def main(argv=None) -> int:
     pl = sub.add_parser("pull", help="pull Airflow runs and dbt artifacts since N minutes ago")
     pl.add_argument("--since-minutes", type=int, default=30)
     sub.add_parser("sources", help="which sources are connected")
+    sub.add_parser("validate", help="check pipelines.yml, schema_registry.yml, taxonomy.yml and rules.yml against each other")
     dp = sub.add_parser("ingest-dbt", help="post a dbt target folder into the store directly")
     dp.add_argument("--target", required=True); dp.add_argument("--dag", required=True); dp.add_argument("--business-date", default=None)
     a = ap.parse_args(argv)
+
+    if a.cmd == "validate":
+        from .config import settings
+        from .rules import validate
+        problems = validate(settings())
+        for p in problems:
+            print("PROBLEM", p)
+        print(f"{len(problems)} problem(s)" if problems else "rules hold together", file=sys.stderr)
+        return 1 if problems else 0
 
     from .adapters import build
     from .config import settings

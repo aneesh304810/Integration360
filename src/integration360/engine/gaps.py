@@ -11,8 +11,11 @@ from .expectations import deadline, expected_interfaces
 
 
 def detect(s: Settings, business_date: str, contexts: list[dict], configs: list[dict], stale_rows: list[dict], now: datetime | None = None,
-           box_open_limit_min: int = 60, submission_age_limit_min: int = 240, landing: list[dict] | None = None, registry: list[dict] | None = None) -> list[dict]:
+           box_open_limit_min: int | None = None, submission_age_limit_min: int | None = None, landing: list[dict] | None = None, registry: list[dict] | None = None) -> list[dict]:
     now = now or datetime.utcnow()
+    th = s.thresholds
+    box_open_limit_min = th["box_open_minutes"] if box_open_limit_min is None else box_open_limit_min
+    submission_age_limit_min = th["submission_age_minutes"] if submission_age_limit_min is None else submission_age_limit_min
     out = []
     # files in landing that no active configuration claims: the loader logs them and leaves them; nothing else flags them
     for f in landing or []:

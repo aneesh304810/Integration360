@@ -34,6 +34,22 @@ LOADER_STATUS = {"files_quarantined": "failed", "quarantine_move_failed": "faile
                  "raw_rows_loaded": "success", "files_loaded": "success", "archive_recovered": "success", "duplicate_file_skipped": "skipped"}
 
 
+def _rules():
+    from ..config import settings
+    try:
+        return settings().event_rules or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def loader_events() -> dict:
+    """{event name: status} for the loader's own EVENT lines: the rules file's list, else the built-in one."""
+    r = _rules().get("loader_events")
+    if isinstance(r, dict) and r:
+        return {str(k): (str(v) if v else "") for k, v in r.items()}
+    return {e: LOADER_STATUS.get(e, "") for e in LOADER_EVENTS}
+
+
 def unwrap(item) -> dict:
     """HEC format {event: {...}, time, host, source, sourcetype} or a bare event; a string event is a JSON line or a loader EVENT line."""
     if isinstance(item, str):
@@ -65,7 +81,7 @@ def _from_text(line: str) -> dict:
             return {}
     # the loader's own lines: "EVENT files_quarantined id=103 error_code=TRAILER_COUNT_MISMATCH" / "ERROR invalid_business_date file=..."
     parts = s.split()
-    if len(parts) >= 2 and parts[0] in ("EVENT", "ERROR") and parts[1] in LOADER_EVENTS:
+    if len(parts) >= 2 and parts[0] in ("EVENT", "ERROR") and parts[1] in loader_events():
         d = {"event": parts[1], "detail": s}
         for tok in parts[2:]:
             if "=" in tok:
@@ -103,7 +119,7 @@ def event_row(d: dict, source: str = "hec") -> dict | None:
     try_no = d.get("try_number")
     detail = d.get("detail") or d.get("message") or d.get("msg") or ""
     code = str(d.get("error_code") or "").upper() or parse.error_code(str(detail))
-    status = str(d.get("status") or "").lower() or LOADER_STATUS.get(name) or (TASK_EVENTS.get(name) or "")
+    status = str(d.get("status") or "").lower() or loader_events().get(name) or (TASK_EVENTS.get(name) or "")
     return {"event_id": stable_id(d, when), "event_ts": when, "source": source, "correlation_id": parse.clip(d.get("correlation_id") or "", 120) or None,
             "business_date": parse.bd(d.get("business_date")), "target_system": parse.clip(d.get("target_system") or "", 60) or None,
             "dag_id": parse.clip(d.get("dag_id") or "", 200) or None, "run_id": parse.clip(d.get("run_id") or "", 200) or None,

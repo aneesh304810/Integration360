@@ -1,8 +1,10 @@
-.PHONY: install test serve observe pull sources image
+.PHONY: install test validate serve observe pull sources image
 install:
 	python -m venv .venv && .venv/bin/pip install -e ".[test]"
 test:
 	.venv/bin/pytest -q
+validate:
+	.venv/bin/integration360 validate
 serve:
 	.venv/bin/integration360 serve --port 8080
 observe:

@@ -98,9 +98,10 @@ def observe(src: Sources, dates: list[str], s: Settings | None = None, now: date
     for v in all_verdicts:
         rows = hist.get(v["dag_id"]) or []
         today = next((r for r in rows if r.get("business_date") == v["business_date"]), None)
-        base = baseline([r for r in rows if r.get("business_date") != v["business_date"]])
+        th = s.thresholds
+        base = baseline([r for r in rows if r.get("business_date") != v["business_date"]], n=int(th["baseline_dates"]))
         if today:
-            for d in divergence(today, base):
+            for d in divergence(today, base, k=float(th["divergence_mads"]), min_dates=int(th["minimum_baseline_dates"])):
                 all_div.append({**d, "dag_id": v["dag_id"], "business_date": v["business_date"],
                                 "message": f"{v.get('pipeline_id') or v['dag_id']}: {d['measure']} {d['today']} against usual {d['usual']} ({d['direction']})"})
     # schema drift: the RAW table against the current contract

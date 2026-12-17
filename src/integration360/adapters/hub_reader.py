@@ -20,6 +20,18 @@ SENSITIVE = re.compile(r"ACCOUNT_NUMBER|ACCT_NUM|ACCOUNT_NAME|DISPLAY_NAME|_NAME
                        r"REGISTERED_CHARITY|PENSION_FUND_REF|PAYER_|PAY_TO_RECIPIENT|RECIPIENT_|NARRATIVE|NOTES|REMARKS|EXPLANATION|JUSTIFICATION", re.I)
 
 
+def sensitive():
+    """The refused-column pattern from the rules file, else the built-in one."""
+    from ..config import settings
+    pats = settings().sensitive_columns
+    if not pats:
+        return SENSITIVE
+    try:
+        return re.compile("|".join(f"(?:{p})" for p in pats), re.I)
+    except re.error:
+        return SENSITIVE
+
+
 class HubReader:
     def __init__(self, source: Source, schema: str = ""):
         self.src = source
@@ -46,7 +58,7 @@ class HubReader:
     def bad_rows(self, stg: str, raw: str, business_date: str, cols: list[str], limit: int = 50) -> dict:
         s, r = self.schema + ident(stg), self.schema + ident(raw)
         cl = [ident(c) for c in cols][:12]
-        refused = [c for c in cl if SENSITIVE.search(c)]
+        refused = [c for c in cl if sensitive().search(c)]
         if refused:
             raise ValueError("column(s) carry identifying values and are never returned: " + ", ".join(refused))
         sel = ", ".join(f"r.{c}" for c in cl)

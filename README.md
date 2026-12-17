@@ -80,5 +80,15 @@ credential or a host: every free-text field passes the redactor on the way in,
 `.env` is ignored by git, and the test suite scans the repository for anything
 that looks like one.
 
+## The rules are files
+
+Everything the service judges by is in `config/`: `pipelines.yml` (what each
+date expects), `schema_registry.yml` (one contract per interface),
+`taxonomy.yml` (every error code and what to do about it) and `rules.yml`
+(thresholds, calendar, gate, domains, refused columns, the listener's
+contract). A new feed, a layout change, a new pipeline or a new error code is
+an edit to one of them, and `make validate` says whether the files still hold
+together. `docs/RULES.md` walks through each kind of change.
+
 See `docs/ARCHITECTURE.md` for the component map and `docs/DEPLOY.md` for
 OpenShift.

@@ -44,9 +44,39 @@ TAXONOMY = [
 ]
 
 
+BUILTIN = TAXONOMY
+VALID_CLASSES = ("reject", "hold", "exception", "technical")
+
+
+def load_taxonomy(path: str | None = None) -> list[dict]:
+    """The taxonomy file when it exists (config/taxonomy.yml by default), else the built-in list."""
+    from pathlib import Path
+
+    import yaml
+
+    from ..config import ROOT, settings
+    p = Path(path or settings().taxonomy_file)
+    if not p.is_absolute():
+        p = ROOT / p
+    if not p.exists():
+        return BUILTIN
+    doc = yaml.safe_load(p.read_text()) or {}
+    rows = [dict(r) for r in (doc.get("codes") or []) if isinstance(r, dict) and r.get("code")]
+    return rows or BUILTIN
+
+
+def current() -> list[dict]:
+    global TAXONOMY
+    try:
+        TAXONOMY = load_taxonomy()
+    except Exception:  # noqa: BLE001  (an unreadable file must not take the taxonomy away)
+        TAXONOMY = BUILTIN
+    return TAXONOMY
+
+
 def classify(code: str, source: str = "") -> dict:
     c = str(code or "").strip()
-    for t in TAXONOMY:
+    for t in current():
         pat = t["code"]
         if pat.endswith("*") and c.upper().startswith(pat[:-1].upper()):
             return t
@@ -60,4 +90,4 @@ def classify(code: str, source: str = "") -> dict:
 
 
 def taxonomy() -> list[dict]:
-    return [dict(t) for t in TAXONOMY]
+    return [dict(t) for t in current()]

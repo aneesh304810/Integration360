@@ -32,9 +32,7 @@ class Pipeline:
     loader: str = ""                  # outbound channel: the loader type in the submission registry
     sla: str = ""                     # "HH:MM" local time the pipeline should have closed by
 
-    @property
-    def accounting(self) -> bool:
-        return self.domain.lower().startswith("acc")
+    accounting: bool = False          # set from rules.accounting_domains when the pipelines are loaded
 
 
 @dataclass
@@ -62,7 +60,41 @@ class Settings:
     alert_webhook: str = ""
     gate_system_event: str = "EDB"      # the system event that says the provider finished producing the day (event 2, batch-date flip)
     listener_stall_minutes: int = 20    # a partition with lag and no envelope for this long is stalled
+    rules_file: str = "config/rules.yml"
+    taxonomy_file: str = "config/taxonomy.yml"
+    rules: dict = field(default_factory=dict)   # the parsed rules file; see config/rules.yml
     pipelines: list[Pipeline] = field(default_factory=list)
+
+    # ---- what the rules file decides, with the environment allowed to override the numbers
+    @property
+    def thresholds(self) -> dict:
+        t = dict(_DEFAULT_THRESHOLDS)
+        t.update({k: v for k, v in (self.rules.get("thresholds") or {}).items() if k in t})
+        t["stale_registry_minutes"] = self.stale_minutes
+        t["listener_stall_minutes"] = self.listener_stall_minutes
+        return t
+
+    @property
+    def accounting_domains(self) -> set:
+        return {str(d).lower() for d in (self.rules.get("accounting_domains") or ["Accounting"])}
+
+    @property
+    def holidays(self) -> set:
+        return {str(d)[:10] for d in ((self.rules.get("calendar") or {}).get("holidays") or [])}
+
+    @property
+    def weekend(self) -> set:
+        names = (self.rules.get("calendar") or {}).get("weekend") or ["SAT", "SUN"]
+        idx = {"MON": 0, "TUE": 1, "WED": 2, "THU": 3, "FRI": 4, "SAT": 5, "SUN": 6}
+        return {idx[str(n)[:3].upper()] for n in names if str(n)[:3].upper() in idx}
+
+    @property
+    def sensitive_columns(self) -> list:
+        return [str(x) for x in (self.rules.get("sensitive_columns") or [])]
+
+    @property
+    def event_rules(self) -> dict:
+        return self.rules.get("events") or {}
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -91,7 +123,20 @@ class Settings:
             timezone=env("I360_TIMEZONE", "America/New_York"), alert_webhook=env("I360_ALERT_WEBHOOK"),
             gate_system_event=env("I360_GATE_SYSTEM_EVENT", "EDB"), listener_stall_minutes=int(env("I360_LISTENER_STALL_MINUTES", "20") or 20),
         )
-        s.pipelines = load_pipelines(s.pipelines_file)
+        s.rules_file = env("I360_RULES_FILE", "config/rules.yml")
+        s.taxonomy_file = env("I360_TAXONOMY_FILE", "config/taxonomy.yml")
+        s.rules = load_rules(s.rules_file)
+        # the rules file sets the defaults; an environment variable, when present, wins
+        if not env("I360_TIMEZONE") and s.rules.get("timezone"):
+            s.timezone = str(s.rules["timezone"])
+        th = s.rules.get("thresholds") or {}
+        if not env("I360_STALE_MINUTES") and th.get("stale_registry_minutes") is not None:
+            s.stale_minutes = int(th["stale_registry_minutes"])
+        if not env("I360_LISTENER_STALL_MINUTES") and th.get("listener_stall_minutes") is not None:
+            s.listener_stall_minutes = int(th["listener_stall_minutes"])
+        if not env("I360_GATE_SYSTEM_EVENT") and (s.rules.get("gate") or {}).get("system_event"):
+            s.gate_system_event = str(s.rules["gate"]["system_event"])
+        s.pipelines = load_pipelines(s.pipelines_file, s.accounting_domains)
         return s
 
     @property
@@ -116,7 +161,21 @@ class Settings:
         return local.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
 
 
-def load_pipelines(path: str) -> list[Pipeline]:
+_DEFAULT_THRESHOLDS = {"stale_registry_minutes": 90, "listener_stall_minutes": 20, "box_open_minutes": 60, "submission_age_minutes": 240,
+                       "divergence_mads": 3.0, "baseline_dates": 20, "minimum_baseline_dates": 5}
+
+
+def load_rules(path: str) -> dict:
+    p = Path(path)
+    if not p.is_absolute():
+        p = ROOT / p
+    if not p.exists():
+        return {}
+    doc = yaml.safe_load(p.read_text()) or {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def load_pipelines(path: str, accounting_domains: set | None = None) -> list[Pipeline]:
     p = Path(path)
     if not p.is_absolute():
         p = ROOT / p
@@ -130,6 +189,7 @@ def load_pipelines(path: str) -> list[Pipeline]:
             channel=str(row.get("channel") or "file"), domain=str(row.get("domain") or "Non-accounting"),
             interfaces=tuple(str(x) for x in (row.get("interfaces") or [])), staging=tuple(str(x) for x in (row.get("staging") or [])),
             topic=str(row.get("topic") or ""), route=str(row.get("route") or ""), loader=str(row.get("loader") or ""), sla=str(row.get("sla") or ""),
+            accounting=str(row.get("domain") or "Non-accounting").lower() in (accounting_domains or {"accounting"}),
         ))
     return out
 
