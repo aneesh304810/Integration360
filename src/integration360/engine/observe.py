@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime, timedelta
 
-from ..adapters import Sources, drift as schema_drift
+from ..adapters import Sources, configs_from_contracts, drift as schema_drift
 from ..config import Settings, settings
 from ..ingest.write import ingest_airflow, ingest_dbt
 from ..services.correlation import correlate
@@ -58,6 +58,8 @@ def observe(src: Sources, dates: list[str], s: Settings | None = None, now: date
     now = now or datetime.utcnow()
     runs, tasks, tests = repo.recent(max(3, len(dates) + 2))
     configs = src.control.configs() if src.control.available else []
+    if not configs and src.registry.available:
+        configs = configs_from_contracts(src.registry.contracts())   # the registry stands in for FILE_SCHEMA_CONFIG
     stale = src.control.stale(s.stale_minutes, now) if src.control.available else []
     all_verdicts, all_gaps, all_div, all_recon, all_gates = [], [], [], {}, {}
     for bd in dates:

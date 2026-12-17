@@ -6,7 +6,18 @@ back to the RAW table on the loader's stamps, so a person can find each one in
 the file. Identifiers are allowlisted; nothing from free text goes into SQL."""
 from __future__ import annotations
 
+import re
+
 from .oracle import Source, ident
+
+# Columns whose values identify a person or an account are never returned by the bad-rows sample, whatever is asked for.
+# Matched against the catalog's column names: account and routing numbers, names, addresses, contact details, tax and
+# national identifiers, passports, dates of birth, bank details, login identifiers. Codes, flags, amounts and dates of
+# business events are fine. Keep this list wider than the catalog needs; a false refusal costs a click, a leak costs more.
+SENSITIVE = re.compile(r"ACCOUNT_NUMBER|ACCT_NUM|ACCOUNT_NAME|DISPLAY_NAME|_NAME$|^NAME$|FIRST_NAME|LAST_NAME|MIDDLE_NAME|SURNAME|MAILING|SALUTATION|ADDRESS|"
+                       r"POSTAL|POST_TOWN|CITY|EMAIL|PHONE|FAX|TAX_ID|TAXPAYER|TAX_IDENTIFICATION|TAX_ENTITY|NATIONAL_INSURANCE|PASSPORT|DATE_OF_BIRTH|"
+                       r"BIRTH|DECEASED|IBAN|ROUTING|DESTINATION_ACCOUNT|SWIFT|BENEFICIARY|ORIGINATOR|LOGIN|SSO_KEY|GIIN|LEGAL_ENTITY_IDENTIFIER|HOUSEHOLD|"
+                       r"REGISTERED_CHARITY|PENSION_FUND_REF|PAYER_|PAY_TO_RECIPIENT|RECIPIENT_|NARRATIVE|NOTES|REMARKS|EXPLANATION|JUSTIFICATION", re.I)
 
 
 class HubReader:
@@ -35,6 +46,9 @@ class HubReader:
     def bad_rows(self, stg: str, raw: str, business_date: str, cols: list[str], limit: int = 50) -> dict:
         s, r = self.schema + ident(stg), self.schema + ident(raw)
         cl = [ident(c) for c in cols][:12]
+        refused = [c for c in cl if SENSITIVE.search(c)]
+        if refused:
+            raise ValueError("column(s) carry identifying values and are never returned: " + ", ".join(refused))
         sel = ", ".join(f"r.{c}" for c in cl)
         rows = self.src.query(
             f"SELECT r.FILE_ROW_NUMBER AS file_row_number, r.FILE_REGISTRY_ID AS file_registry_id, s.DQ_FAIL_REASON_CDS AS reason{', ' + sel if sel else ''} "

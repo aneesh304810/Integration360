@@ -7,7 +7,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Request
 
-from ..adapters import gateway_stats
+from ..adapters import configs_from_contracts, gateway_stats
 from ..engine.expectations import expected_interfaces
 from ..engine.gate import evaluate as gate_eval
 from ..engine.reconciler import reconcile
@@ -24,6 +24,8 @@ def files(request: Request, date: str | None = None):
     bd = date_param(date)
     s, src = conf(request), sources(request)
     configs = src.control.configs() if src.control.available else []
+    if not configs and src.registry.available:
+        configs = configs_from_contracts(src.registry.contracts())
     reg = src.control.registry(bd) if src.control.available else []
     by = {r["file_name"]: r for r in reg}
     out, seen = [], set()

@@ -15,11 +15,11 @@ from .landing_trailer_reader import LandingTrailerReader
 from .loader_status_reader import LoaderStatusReader
 from .oracle import FakeSource, OracleSource, Source, default_source
 from .oracle_control_reader import OracleControlReader
-from .schema_registry_reader import SchemaRegistryReader, drift, unknown_codes
+from .schema_registry_reader import SchemaRegistryReader, configs_from_contracts, drift, unknown_codes
 
 __all__ = ["AirflowReader", "DbtResultsReader", "EventReader", "GatewayReader", "HubReader", "InboxReader", "LandingTrailerReader", "LoaderStatusReader",
            "OracleControlReader", "SchemaRegistryReader", "FakeSource", "OracleSource", "Source", "Sources", "build", "classify", "taxonomy", "drift",
-           "unknown_codes", "gateway_stats"]
+           "unknown_codes", "gateway_stats", "configs_from_contracts"]
 
 
 class Sources:

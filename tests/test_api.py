@@ -6,14 +6,14 @@ from conftest import BD
 
 def test_health_and_sources(client):
     h = client.get("/integration360/health").json()
-    assert h["ok"] and h["pipelines"] == 11 and h["sources"]["oracle_control"]["available"] and h["sources"]["airflow"]["available"]
+    assert h["ok"] and h["pipelines"] == 16 and h["sources"]["oracle_control"]["available"] and h["sources"]["airflow"]["available"]
     assert "password" not in json.dumps(h).lower()
 
 
 def test_estate_board(client, observed):
     e = client.get("/integration360/estate", params={"date": BD}).json()
     assert e["date_open"] and "Cash balances" in e["outstanding"]
-    assert e["cells"]["file"]["completeness"]["status"] == "red" and e["cells"]["file"]["pipelines"] == 6
+    assert e["cells"]["file"]["completeness"]["status"] == "red" and e["cells"]["file"]["pipelines"] == 11
     row = next(p for p in e["pipelines"] if p["pipeline_id"] == "file-cash")
     assert row["status"] == "red" and row["error_code"] == "TRAILER_COUNT_MISMATCH"
     assert client.get("/integration360/estate", params={"date": "16-12-2026"}).status_code == 400
@@ -55,7 +55,7 @@ def test_channel_pages(client, observed):
 def test_exceptions_in_three_classes(client, observed):
     x = client.get("/integration360/exceptions", params={"date": BD}).json()
     c = x["counts"]
-    assert c["reject"] >= 1 and c["hold"] >= 3
+    assert c["reject"] >= 1 and c["hold"] >= 2
     kinds = {(e["kind"], e["cls"]) for e in x["exceptions"]}
     assert ("file", "reject") in kinds and ("held_rows", "hold") in kinds and ("submission", "hold") in kinds and ("api_call", "reject") in kinds
     assert "hunter2" not in json.dumps(x)
@@ -68,6 +68,8 @@ def test_badrows_allowlist_and_columns(client, observed):
     r = client.get("/integration360/badrows", params={"stg": "stg_account", "raw": "raw_accounts", "business_date": BD, "cols": "ACCOUNT_BASE_CURRENCY"})
     assert r.status_code == 200 and r.json()["bad_rows"] == 12
     assert client.get("/integration360/badrows", params={"stg": "stg_account;--", "raw": "raw_accounts", "business_date": BD}).status_code == 400
+    r = client.get("/integration360/badrows", params={"stg": "stg_account", "raw": "raw_accounts", "business_date": BD, "cols": "ACCOUNT_NUMBER"})
+    assert r.status_code == 400 and "identifying" in r.json()["detail"]
 
 
 def test_notes_views_alerts_observe(client, observed):
@@ -79,7 +81,7 @@ def test_notes_views_alerts_observe(client, observed):
     al = client.get("/integration360/alerts").json()["alerts"]
     assert any(a["kind"] == "missing_file" for a in al)
     o = client.post("/integration360/observe", params={"date": BD}).json()
-    assert o["verdicts"] == 11 and o["alerts_raised"] == 0
+    assert o["verdicts"] == 16 and o["alerts_raised"] == 0
     assert "ACCOUNTS" in [d["interface"] for d in client.get("/integration360/schema/drift").json()["drifts"]]
     assert client.get("/integration360/rollups", params={"date": BD}).json()["rollups"]
 

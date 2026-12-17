@@ -34,6 +34,11 @@ def test_hub_bad_rows_allowlists_identifiers(sources):
         sources.hub.bad_rows("stg_account; drop table x", "raw_accounts", BD, [], 10)
     with pytest.raises(ValueError):
         sources.hub.bad_rows("stg_account", "raw_accounts", BD, ["a b"], 10)
+    # columns that identify a person or an account are refused whatever is asked
+    for col in ("ACCOUNT_NUMBER", "ACCOUNT_DISPLAY_NAME", "NATIONAL_INSURANCE_NUMBER", "EMAIL_ADDRESS", "FIRST_PASSPORT_NUMBER", "IBAN", "DATE_OF_BIRTH", "LOGIN_USER_ID"):
+        with pytest.raises(ValueError):
+            sources.hub.bad_rows("stg_account", "raw_accounts", BD, [col], 10)
+    assert sources.hub.bad_rows("stg_account", "raw_accounts", BD, ["ACCOUNT_BASE_CURRENCY", "ACCOUNT_STATUS_CODE"], 10)["bad_rows"] == 12
 
 
 def test_loader_status_precedence(sources):
@@ -63,9 +68,15 @@ def test_gateway_reader_and_stats(sources):
 def test_schema_registry_drift(sources):
     from integration360.adapters import drift
     cs = {c["interface"]: c for c in sources.registry.contracts()}
-    d = drift(cs["ACCOUNTS"], sources.control.raw_columns("RAW_ACCOUNTS"))
-    assert d["missing_in_raw"] == ["SERVICE_TIER"] and d["extra_in_raw"] == ["LEGACY_FLAG"]
-    assert drift(cs["EOD_POSITIONS"], cs["EOD_POSITIONS"]["columns"]) is None
+    assert len(cs) == 38 and sum(len(c["columns"]) for c in cs.values()) == 1628
+    assert sum(1 for c in cs.values() if c["allow_zero_rows"]) == 17
+    # the first end-to-end run's finding: RAW_ACCOUNTS without the two columns the vendor added
+    d = drift(cs["ACCOUNTS"], cs["ACCOUNTS"]["columns"][:-2] + ["LEGACY_FLAG"])
+    assert d["missing_in_raw"] == ["EXCLUDE_FROM_US_REGULATORY_REPORTS", "FIRST_FUNDING_DATE"] and d["extra_in_raw"] == ["LEGACY_FLAG"]
+    assert drift(cs["EOD_POSITIONS"], list(reversed(cs["EOD_POSITIONS"]["columns"]))) is None   # order does not matter
+    import re
+    assert all(re.fullmatch(c["file_name_pattern"], f"GWP_SS14004_Out_{stem}_20261216.out") for c, stem in
+               ((cs["TAXLOTS"], "Taxlots"), (cs["TRANSACTIONDETAILUPD"], "TransactionDetailupd"), (cs["USER_TEAM_ROLE_DETAIL"], "UserTeamRoleDetail")))
 
 
 def test_landing_reader_reads_trailer_only(sources):

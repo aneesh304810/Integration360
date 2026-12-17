@@ -3,6 +3,8 @@
 # interfaces are the logical file names in FILE_SCHEMA_CONFIG; the sla is the
 # local time by which the pipeline should have closed. Names here are the hub's
 # own identifiers: no host, schema owner or credential ever belongs in this file.
+# dag_id must be the DAG id as deployed from swp_dags; several pipelines may share one DAG
+# (one ingestion DAG with mapped tasks per file), and each is judged on its own interfaces.
 timezone: America/New_York
 pipelines:
   - id: file-pos
@@ -19,7 +21,7 @@ pipelines:
     channel: file
     domain: Accounting
     interfaces: [RECCASHACTIVITIES, CUSTODYNOSTROPOSITIONS]
-    staging: [stg_cash_activity]
+    staging: []            # no staging model for cash in the dbt project yet
     sla: "06:30"
   - id: file-fee
     dag_id: swp_fee_accrual
@@ -27,7 +29,7 @@ pipelines:
     channel: file
     domain: Accounting
     interfaces: [FEECOMPUTATION, FEEGROUP, FEEPACKAGERULE, FEEPACKAGEUSAGE]
-    staging: [stg_fee_accrual]
+    staging: []            # no staging model for fees in the dbt project yet
     sla: "07:00"
   - id: file-acct
     dag_id: swp_account_processing
@@ -42,8 +44,8 @@ pipelines:
     name: Corporate actions
     channel: file
     domain: Non-accounting
-    interfaces: [UPCOMING_ACTIVITIES]
-    staging: [stg_corporate_action]
+    interfaces: [UPCOMING_ACTIVITIES, ACTIVEBLOCKS]
+    staging: []            # no staging model for activities in the dbt project yet
     sla: "06:00"
   - id: file-taxlot
     dag_id: swp_taxlots_processing
@@ -53,6 +55,46 @@ pipelines:
     interfaces: [TAXLOTS]
     staging: [stg_taxlot]
     sla: "06:45"
+  - id: file-txn
+    dag_id: swp_transactions_processing
+    name: Transactions
+    channel: file
+    domain: Accounting
+    interfaces: [TRANSACTIONHEADER, TRANSACTIONDETAIL, TRANSACTIONHEADERUPD, TRANSACTIONDETAILUPD]
+    staging: [stg_transaction_header, stg_transaction_detail]
+    sla: "06:45"
+  - id: file-ref
+    dag_id: swp_reference_processing
+    name: Instruments and reference data
+    channel: file
+    domain: Non-accounting
+    interfaces: [REFERENCE, ASSETS, ASSETINVCLAS, ASSETOPTFIELDS, INTERESTRATETYPES]
+    staging: [stg_reference, stg_asset, stg_interest_rate]
+    sla: "06:00"
+  - id: file-model
+    dag_id: swp_models_processing
+    name: Models, groups and performance
+    channel: file
+    domain: Non-accounting
+    interfaces: [MODELALLOC, MODELSINTEXT, PORTFOLIOGROUPS, PORTFOLIOPERFORMANCE]
+    staging: []
+    sla: "06:30"
+  - id: file-stmt
+    dag_id: swp_statements_processing
+    name: Statement packages and events
+    channel: file
+    domain: Non-accounting
+    interfaces: [STATEMENT_PACKAGE, STATEMENTEVENTS, STATEMENT_INSTANCE]
+    staging: []
+    sla: "06:30"
+  - id: file-party
+    dag_id: swp_parties_processing
+    name: Parties, payees and users
+    channel: file
+    domain: Non-accounting
+    interfaces: [PAIDTO, PARTYOPTIONALFIELDS, ROLEDETAIL, USER_DETAIL, USER_TEAM_ROLE_DETAIL]
+    staging: []
+    sla: "06:00"
   - id: evt-txn
     dag_id: swp_transactions_events
     name: Intraday transactions

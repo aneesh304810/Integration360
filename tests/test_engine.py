@@ -74,7 +74,7 @@ def test_reconcile_promised_loaded_passed(observed):
 def test_rollups_per_channel(observed):
     from integration360.store import repo
     rs = {r["channel"]: r for r in repo.rollups(5, BD)}
-    assert rs["file"]["pipelines"] == 6 and rs["file"]["red"] >= 2
+    assert rs["file"]["pipelines"] == 11 and rs["file"]["red"] >= 2
     assert rs["outbound"]["pipelines"] == 2
 
 

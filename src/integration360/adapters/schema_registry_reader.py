@@ -56,6 +56,7 @@ class SchemaRegistryReader:
     def _norm(c: dict) -> dict:
         return {"interface": str(c.get("interface") or "").upper(), "version": c.get("version"), "effective": str(c.get("effective") or "")[:10],
                 "raw_table": str(c.get("raw_table") or "").upper(), "columns": [str(x).upper() for x in (c.get("columns") or [])],
+                "file_name_pattern": str(c.get("file_name_pattern") or ""), "allow_zero_rows": bool(c.get("allow_zero_rows")),
                 "accepted_values": {str(k).upper(): [str(v) for v in vs] for k, vs in (c.get("accepted_values") or {}).items()}}
 
 
@@ -83,3 +84,10 @@ def unknown_codes(contract: dict, reasons: list[dict]) -> list[dict]:
                 if allowed is not None and val not in allowed:
                     out.append({"interface": contract["interface"], "column": col.upper(), "value": val, "count": r.get("count")})
     return out
+
+
+def configs_from_contracts(contracts: list[dict]) -> list[dict]:
+    """FILE_SCHEMA_CONFIG-shaped rows from the registry, for when the control schema is not reachable."""
+    return [{"file_name": c["interface"], "file_name_pattern": c.get("file_name_pattern") or "", "target_raw_table": c.get("raw_table") or "",
+             "delivery_frequency": "DAILY", "has_trailer": True, "allow_zero_rows": bool(c.get("allow_zero_rows")), "is_active": 1}
+            for c in contracts if c.get("interface")]
