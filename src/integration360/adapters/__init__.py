@@ -16,18 +16,20 @@ from .landing_trailer_reader import LandingTrailerReader
 from .loader_status_reader import LoaderStatusReader
 from .oracle import FakeSource, OracleSource, Source, default_source
 from .oracle_control_reader import OracleControlReader
+from .splunk_reader import SplunkReader
 from .schema_registry_reader import SchemaRegistryReader, configs_from_contracts, drift, unknown_codes
 
 __all__ = ["AirflowDbReader", "AirflowReader", "DbtResultsReader", "EventReader", "GatewayReader", "HubReader", "InboxReader", "LandingTrailerReader", "LoaderStatusReader",
            "OracleControlReader", "SchemaRegistryReader", "FakeSource", "OracleSource", "Source", "Sources", "build", "classify", "taxonomy", "drift",
-           "unknown_codes", "gateway_stats", "configs_from_contracts"]
+           "unknown_codes", "gateway_stats", "configs_from_contracts", "SplunkReader"]
 
 
 class Sources:
     """Every adapter the engine and the API use, built once."""
 
     def __init__(self, source: Source, s: Settings | None = None, airflow: AirflowReader | None = None, dbt: DbtResultsReader | None = None,
-                 gateway: GatewayReader | None = None, registry: SchemaRegistryReader | None = None, landing: LandingTrailerReader | None = None):
+                 gateway: GatewayReader | None = None, registry: SchemaRegistryReader | None = None, landing: LandingTrailerReader | None = None,
+                 splunk: SplunkReader | None = None):
         s = s or settings()
         import os
         self.control = OracleControlReader(source)
@@ -42,6 +44,7 @@ class Sources:
         self.dbt = dbt or DbtResultsReader(s.dbt_artifacts)
         self.landing = landing or LandingTrailerReader(os.environ.get("I360_LANDING_FOLDER", "").strip())
         self.inbox = InboxReader()
+        self.splunk = splunk or SplunkReader(s.splunk_url, s.splunk_token, s.splunk_index, s.splunk_sourcetypes, s.splunk_search)
         self.source = source
 
     def status(self) -> dict:
@@ -58,6 +61,7 @@ class Sources:
             "dbt_artifacts": {"available": self.dbt.available, "reason": self.dbt.reason or ("" if self.dbt.available else "I360_DBT_ARTIFACTS not set: push mode only")},
             "landing": {"available": self.landing.available, "reason": "" if self.landing.available else "I360_LANDING_FOLDER not mounted"},
             "inbox": {"available": False, "reason": self.inbox.reason},
+            "splunk": {"available": self.splunk.available, "reason": self.splunk.reason or ("" if self.splunk.available else "SPLUNK_URL and SPLUNK_INDEX not set: the listener takes the stream from the forwarder instead")},
         }
 
 

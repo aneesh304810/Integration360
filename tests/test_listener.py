@@ -63,3 +63,79 @@ def test_listener_page(client, observed):
     assert l["gate"]["satisfied"] is False and l["gate"]["arms"][0]["name"] == "event arm"
     ev = client.get("/integration360/events", params={"date": BD}).json()
     assert ev["gate"]["date_control"] == "PENDING" and len(ev["listener"]) == 3
+
+
+def test_dbt_native_json_log_and_forwarder_fields(client):
+    """dbt --log-format json as the forwarder sends it: the pod labels ride in `fields`, NodeFinished becomes a test or model row, the run keeps its business date."""
+    inv = "7c1e-invocation"
+    fields = {"kubernetes.labels.dag_id": "swp_account_processing", "kubernetes.labels.run_id": "scheduled__2026-12-16", "kubernetes.labels.task_id": "dbt_build"}
+    items = [
+        {"time": 1765944000, "sourcetype": "dbt:json", "fields": fields,
+         "event": {"info": {"name": "MainReportArgs", "invocation_id": inv, "ts": "2026-12-17T04:19:10Z", "msg": "args"}, "data": {"args": {"vars": {"business_date": "20261216"}}}}},
+        {"time": 1765944012, "sourcetype": "dbt:json", "fields": fields,
+         "event": json.dumps({"info": {"name": "NodeFinished", "invocation_id": inv, "ts": "2026-12-17T04:19:22Z", "msg": "done"},
+                              "data": {"node_info": {"unique_id": "model.hub.stg_account", "resource_type": "model", "node_status": "success"},
+                                       "run_result": {"status": "success", "execution_time": 12.1, "adapter_response": {"rows_affected": 12000}, "message": "CREATE VIEW"}}})},
+        {"time": 1765944013, "sourcetype": "dbt:json", "fields": fields,
+         "event": {"info": {"name": "NodeFinished", "invocation_id": inv, "ts": "2026-12-17T04:19:23Z", "msg": "done"},
+                   "data": {"node_info": {"unique_id": "test.hub.not_null_stg_account_account_base_currency", "resource_type": "test", "node_status": "fail"},
+                            "run_result": {"status": "fail", "failures": 12, "message": "Got 12 results, configured to fail if != 0 (host db01.example.internal)"}}}},
+        {"time": 1765944030, "sourcetype": "dbt:json", "fields": fields,
+         "event": {"info": {"name": "EndOfRunSummary", "invocation_id": inv, "ts": "2026-12-17T04:19:40Z", "msg": "Done. PASS=9 WARN=0 ERROR=1"}, "data": {"num_errors": 1}}},
+    ]
+    r = client.post("/integration360/ingest/events", json=items)
+    assert r.status_code == 202 and r.json()["new"] == 4 and r.json()["tests"] == 2
+    runs = client.get("/integration360/runs/swp_account_processing").json()["runs"]
+    run = next(x for x in runs if x["run_id"] == inv)
+    assert run["business_date"] == "2026-12-16" and run["state"] == "failed"      # the args event set the date, the end event the state, the node events kept both
+    f = client.get("/integration360/findings/swp_account_processing", params={"business_date": "2026-12-16"}).json()["findings"]
+    fail = next(x for x in f if x["status"] == "fail")
+    assert fail["failures"] == 12 and "db01" not in json.dumps(fail)
+    assert client.post("/integration360/ingest/events", json=items).json()["duplicates"] == 4
+
+
+def test_splunk_reader_pulls_the_same_stream(env, monkeypatch):
+    from datetime import datetime
+
+    import httpx
+
+    from integration360.adapters import SplunkReader
+    from integration360.ingest import ingest_events
+    from integration360.store import repo
+    seen = {}
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen["path"] = req.url.path
+        from urllib.parse import unquote_plus
+        seen["body"] = unquote_plus(req.content.decode())
+        if req.url.path.endswith("/server/info"):
+            return httpx.Response(200, json={"entry": [{"content": {"version": "9.2"}}]})
+        line = json.dumps({"info": {"name": "NodeFinished", "invocation_id": "inv-s1", "ts": "2026-12-17T05:00:00Z"},
+                           "data": {"node_info": {"unique_id": "test.hub.unique_stg_taxlot_taxlot_id", "resource_type": "test"}, "run_result": {"status": "warn", "failures": 2}}})
+        return httpx.Response(200, json={"results": [
+            {"_time": "2026-12-17T05:00:10Z", "_raw": "EVENT raw_rows_loaded id=140 rows=337379", "dag_id": "swp_taxlots_processing", "run_id": "r-s1", "task_id": "process_file"},
+            {"_time": "2026-12-17T05:00:00Z", "_raw": line, "dag_id": "swp_taxlots_processing", "run_id": "r-s1", "task_id": "dbt_build", "business_date": "2026-12-16"}]})
+    rdr = SplunkReader("https://splunk.test:8089", "tok", "hub_app", "dbt:json,loader", "namespace=workers", transport=httpx.MockTransport(handler))
+    assert rdr.available and rdr.ping()["ok"]
+    items = rdr.pull(datetime(2026, 12, 17, 4, 0))
+    assert "index=hub_app" in seen["body"] and "sourcetype=dbt:json" in seen["body"] and "namespace=workers" in seen["body"] and seen["path"] == "/services/search/jobs"
+    assert len(items) == 2 and items[0]["event"].startswith("{")           # oldest first
+    res = ingest_events(items, source="splunk")
+    assert res["new"] == 2 and res["tests"] == 1
+    assert repo.events(dag_id="swp_taxlots_processing", event="raw_rows_loaded")[0]["status"] == "success"
+    t = repo.tests_for("swp_taxlots_processing", "2026-12-16")
+    assert t and t[0]["status"] == "warn" and t[0]["failures"] == 2
+    # the admin connector and the pull cycle
+    from integration360 import admin
+    from integration360.adapters import FakeSource, Sources
+    from integration360.config import reset_settings, settings
+    monkeypatch.setenv("SPLUNK_URL", "https://splunk.test:8089"); monkeypatch.setenv("SPLUNK_INDEX", "hub_app"); monkeypatch.setenv("SPLUNK_TOKEN", "tok")
+    reset_settings()
+    chk = admin.check("splunk", transport=httpx.MockTransport(handler))
+    assert chk["ok"] and "9.2" in chk["detail"] and "splunk.test" not in json.dumps(chk)
+    src = Sources(FakeSource({}), settings(), splunk=rdr)
+    assert src.status()["splunk"]["available"]
+    from integration360.engine.observe import pull
+    assert pull(src, datetime(2026, 12, 17, 4, 0))["splunk_events"] == 0     # the same two lines again: nothing new
+    for k in ("SPLUNK_URL", "SPLUNK_INDEX", "SPLUNK_TOKEN"):
+        monkeypatch.delenv(k)
+    reset_settings()

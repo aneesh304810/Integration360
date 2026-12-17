@@ -15,6 +15,13 @@ def ingest_airflow(ev: dict) -> dict:
 
 def ingest_dbt(payload: dict) -> dict:
     rows = parse.dbt_rows(payload)
+    if not rows["run"].get("business_date"):
+        # a node event carries no business date; the run's earlier args event, callback or pull did
+        known = repo.get_run(rows["run"]["run_key"])
+        if known and known.get("business_date"):
+            rows["run"]["business_date"] = known["business_date"]
+            for t in rows["tests"]:
+                t["business_date"] = known["business_date"]
     repo.save_run(rows["run"])
     n = repo.save_tests(rows["tests"])
     return {"run_key": rows["run"]["run_key"], "tests": n}

@@ -34,6 +34,12 @@ CONNECTORS = [
                 {"env": "AIRFLOW_API_TOKEN", "label": "Bearer token (instead of user and password)", "secret": True, "placeholder": ""}]},
     {"key": "airflow_db", "title": "Airflow metadata database (pull mode, read-only replica)", "why": "dag_run and task_instance straight from the database: no API user, no pagination; the REST API is then only used for a failed task's log line",
      "fields": [{"env": "AIRFLOW_DB_URL", "label": "Database URL (user and password inside)", "secret": True, "placeholder": "postgresql+psycopg://<user>:<password>@<replica-host>:5432/airflow"}]},
+    {"key": "splunk", "title": "Splunk (pull mode for the task pods' log stream)", "why": "the dbt JSON log, the Airflow task runner's lines and the loader's EVENT lines, searched by index since the last pull; the same events the listener takes from the forwarder",
+     "fields": [{"env": "SPLUNK_URL", "label": "Management URL", "secret": False, "placeholder": "https://<splunk-search-head>:8089"},
+                {"env": "SPLUNK_TOKEN", "label": "Token (search on the index)", "secret": True, "placeholder": ""},
+                {"env": "SPLUNK_INDEX", "label": "Index", "secret": False, "placeholder": "the application index the forwarder writes to"},
+                {"env": "SPLUNK_SOURCETYPES", "label": "Sourcetypes (optional, comma-separated)", "secret": False, "placeholder": "dbt:json,airflow:task,loader"},
+                {"env": "SPLUNK_SEARCH", "label": "Extra search terms (optional)", "secret": False, "placeholder": "namespace=<airflow-worker-namespace>"}]},
     {"key": "dbt", "title": "dbt artifacts (pull mode)", "why": "run_results.json and manifest.json per DAG, read from a mounted volume",
      "fields": [{"env": "I360_DBT_ARTIFACTS", "label": "Artifacts directory", "secret": False, "placeholder": "/mnt/dbt-artifacts  (holds <dag_id>/target/run_results.json)"}]},
     {"key": "gateway", "title": "CP API gateway", "why": "the call log: route, caller, decision, HTTP status, latency",
@@ -175,6 +181,12 @@ def check(key: str, transport: httpx.BaseTransport | None = None) -> dict:
                 return _r(False, f"Airflow answered HTTP {r.status_code}")
             n = (r.json() or {}).get("total_entries")
             return _r(True, f"connected; {n} active DAG(s)", {"url": _mask_host(s.airflow_url)})
+        if key == "splunk":
+            if not (s.splunk_url and s.splunk_index):
+                return _r(None, "not configured (the forwarder's second sink feeds the listener directly)")
+            from .adapters import SplunkReader
+            r = SplunkReader(s.splunk_url, s.splunk_token, s.splunk_index, transport=transport).ping()
+            return _r(r["ok"], r["detail"], {"index": s.splunk_index})
         if key == "airflow_db":
             if not s.airflow_db_url:
                 return _r(None, "not configured (the REST API, push mode and the listener still work)")

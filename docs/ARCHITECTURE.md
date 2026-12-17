@@ -62,6 +62,7 @@ the correlation service, on (dag_id, business_date).
 | ADP-10 | guardrail_reader | `adapters/gateway_reader.py` | built; needs the gateway log table or endpoint |
 | | event_reader (boxes, listener offsets, system events) | `adapters/event_reader.py` | built; needs the event tables |
 | | schema_registry_reader | `adapters/schema_registry_reader.py` | built; file or table |
+| ADP-11 | splunk_reader | `adapters/splunk_reader.py` (the task pods' log stream by search) | built; needs SPLUNK_URL, SPLUNK_TOKEN, SPLUNK_INDEX |
 
 ## Shared services (SVC)
 

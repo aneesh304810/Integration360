@@ -31,6 +31,18 @@ tasks: give the service a read-only user on a replica
 `pip install "integration360[airflowdb]"`). The REST API is then needed only
 for the one error line of a failed task; the listener supplies it as well.
 
+## When the artifacts are in the logs
+
+With ephemeral task pods the run results are in the dbt JSON log, in
+OpenShift and in Splunk, not on a volume. Either give the log forwarder this
+service as a second output (the listener reads dbt's own JSON events and the
+loader's lines as they are, with the pod labels as DAG, run and task) or
+configure the Splunk connector (`SPLUNK_URL`, `SPLUNK_TOKEN`, `SPLUNK_INDEX`,
+optionally sourcetypes and extra search terms) and the service searches the
+index since its last pull. The manifest for column lineage is not in the
+logs: post it from the image build with `integration/ci/post_manifest.py`
+after `dbt compile`.
+
 ## Three ways in from the pipelines
 
 1. **Airflow callbacks** (`integration/airflow/i360_callbacks.py`): add to

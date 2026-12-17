@@ -47,6 +47,11 @@ class Settings:
     airflow_user: str = ""
     airflow_password: str = ""
     airflow_token: str = ""
+    splunk_url: str = ""
+    splunk_token: str = ""
+    splunk_index: str = ""
+    splunk_sourcetypes: str = ""
+    splunk_search: str = ""
     airflow_db_url: str = ""            # the metadata database (a read replica), read-only; cheaper than the API
     dbt_artifacts: str = ""
     gateway_url: str = ""
@@ -116,7 +121,8 @@ class Settings:
                 "system_event": env("I360_T_SYSTEM_EVENT", "SYSTEM_EVENT"),
             },
             airflow_url=env("AIRFLOW_API_URL").rstrip("/"), airflow_user=env("AIRFLOW_API_USER"), airflow_password=env("AIRFLOW_API_PASSWORD"),
-            airflow_token=env("AIRFLOW_API_TOKEN"), airflow_db_url=env("AIRFLOW_DB_URL"), dbt_artifacts=env("I360_DBT_ARTIFACTS"),
+            airflow_token=env("AIRFLOW_API_TOKEN"), airflow_db_url=env("AIRFLOW_DB_URL"),
+            splunk_url=env("SPLUNK_URL").rstrip("/"), splunk_token=env("SPLUNK_TOKEN"), splunk_index=env("SPLUNK_INDEX"), splunk_sourcetypes=env("SPLUNK_SOURCETYPES"), splunk_search=env("SPLUNK_SEARCH"), dbt_artifacts=env("I360_DBT_ARTIFACTS"),
             gateway_url=env("I360_GATEWAY_URL").rstrip("/"), gateway_token=env("I360_GATEWAY_TOKEN"),
             schema_registry_file=env("I360_SCHEMA_REGISTRY_FILE"), pipelines_file=env("I360_PIPELINES_FILE", "config/pipelines.yml"),
             webhook_secret=env("I360_WEBHOOK_SECRET"), ingest_token=env("I360_INGEST_TOKEN"),

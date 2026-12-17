@@ -68,7 +68,51 @@ def unwrap(item) -> dict:
     out = dict(ev)
     if "time" in item and "time" not in out:
         out["time"] = item["time"]
+    # the forwarder's fields (pod labels, env) ride beside the event: dag_id, run_id, task_id, try_number, map_index, business_date
+    fields = item.get("fields") if isinstance(item.get("fields"), dict) else {}
+    for k, v in list(fields.items()) + list(item.items()):
+        kk = str(k).lower()
+        for short in ("dag_id", "run_id", "task_id", "try_number", "map_index", "business_date", "correlation_id", "target_system"):
+            if kk == short or kk.endswith("." + short) or kk.endswith("_" + short) or kk.endswith("/" + short):
+                out.setdefault(short, v)
+    if "info" in out and "data" in out and isinstance(out.get("info"), dict):
+        out = _from_dbt_log(out)
     return out
+
+
+DBT_STATUS = {"success": "success", "pass": "pass", "fail": "fail", "warn": "warn", "error": "error", "skipped": "skipped", "runtime error": "error"}
+
+
+def _from_dbt_log(rec: dict) -> dict:
+    """dbt --log-format json as it is: NodeFinished becomes a node result; MainReportArgs carries the vars; the rest is kept as a plain event."""
+    info, data = rec.get("info") or {}, rec.get("data") or {}
+    name = str(info.get("name") or "")
+    base = {k: rec[k] for k in ("dag_id", "run_id", "task_id", "try_number", "map_index", "business_date", "correlation_id", "target_system") if k in rec}
+    base["ts"] = info.get("ts") or rec.get("time")
+    # the dbt run is its own row, keyed by the invocation id; the Airflow run id the pod labels carry is kept beside it
+    if info.get("invocation_id"):
+        if base.get("run_id") and base["run_id"] != info["invocation_id"]:
+            base["airflow_run_id"] = base["run_id"]
+        base["run_id"] = info["invocation_id"]
+    if name == "NodeFinished":
+        node, res = data.get("node_info") or {}, data.get("run_result") or {}
+        st = str(res.get("status") or node.get("node_status") or "").lower()
+        return {**base, "event": "dbt_node_finish", "unique_id": node.get("unique_id"), "status": DBT_STATUS.get(st, st), "failures": res.get("failures"),
+                "execution_time": res.get("execution_time"), "message": res.get("message"), "rows": (res.get("adapter_response") or {}).get("rows_affected"),
+                "resource_type": node.get("resource_type"), "event_id": f"dbt-{info.get('invocation_id')}-{node.get('unique_id')}-finish"}
+    if name == "MainReportArgs":
+        vars_ = ((data.get("args") or {}).get("vars")) or {}
+        if isinstance(vars_, str):
+            try:
+                vars_ = json.loads(vars_)
+            except ValueError:
+                vars_ = {}
+        return {**base, "event": "dbt_run_args", "status": "running", "business_date": base.get("business_date") or vars_.get("business_date"),
+                "event_id": f"dbt-{info.get('invocation_id')}-args"}
+    if name in ("EndOfRunSummary", "CommandCompleted"):
+        ok = data.get("success", True) if name == "CommandCompleted" else not data.get("num_errors")
+        return {**base, "event": "dbt_run_end", "status": "success" if ok else "failed", "detail": info.get("msg"), "event_id": f"dbt-{info.get('invocation_id')}-end"}
+    return {**base, "event": "dbt_" + (name.lower() or "log"), "status": "", "detail": info.get("msg"), "event_id": f"dbt-{info.get('invocation_id')}-{name}-{info.get('ts')}"}
 
 
 def _from_text(line: str) -> dict:
@@ -147,6 +191,9 @@ def derive(d: dict, row: dict) -> dict:
             if row.get("duration_ms") is not None:
                 ev["duration"] = row["duration_ms"] / 1000.0
         return {"airflow": ev}
+    if name in ("dbt_run_args", "dbt_run_end") and row.get("dag_id") and row.get("run_id"):
+        return {"dbt": {"dag_id": row["dag_id"], "run_results": {"metadata": {"invocation_id": row["run_id"]}, "results": []}, "manifest": None,
+                        "business_date": row.get("business_date"), "state": "failed" if row.get("status") == "failed" else None}}
     if name in DBT_EVENTS and row.get("dag_id") and row.get("run_id"):
         uid = str(d.get("unique_id") or d.get("node_id") or "")
         if not uid:
@@ -154,6 +201,7 @@ def derive(d: dict, row: dict) -> dict:
         res = {"unique_id": uid, "status": str(d.get("status") or "").lower(), "failures": d.get("failures"), "execution_time": d.get("execution_time"),
                "message": row.get("detail"), "adapter_response": {"rows_affected": d.get("rows")} if d.get("rows") is not None else {}}
         return {"dbt": {"dag_id": row["dag_id"], "run_results": {"metadata": {"invocation_id": row["run_id"]}, "results": [res]},
+                        "state": "failed" if res["status"] in ("fail", "error") else None,     # one node's success never clears a run's earlier failure
                         "manifest": {"nodes": {uid: {"resource_type": "test" if uid.startswith("test.") else "model", "name": uid.split(".")[-1],
                                                      "column_name": d.get("column_name"), "test_metadata": {"name": str(d.get("test_name") or uid.split(".")[-1].split("_")[0])}}}},
                         "business_date": row.get("business_date")}}

@@ -50,6 +50,12 @@ def pull(src: Sources, since: datetime) -> dict:
                 ingest_dbt(payload); n_dbt += 1
             except ValueError:
                 continue
+    n_spl = 0
+    if src.splunk.available:
+        from ..ingest import ingest_events
+        items = src.splunk.pull(since)
+        if items:
+            n_spl = ingest_events(items, source="splunk").get("new", 0)
     n_man = 0
     if src.dbt.available:
         from ..lineage import build_from_manifest, manifest_hash
@@ -62,7 +68,7 @@ def pull(src: Sources, since: datetime) -> dict:
                 n_man += 1
             except Exception as e:  # noqa: BLE001
                 log.warning("lineage build failed for %s: %s", m["dag_id"], type(e).__name__)
-    return {"airflow_events": n_air, "dbt_runs": n_dbt, "manifests": n_man}
+    return {"airflow_events": n_air, "dbt_runs": n_dbt, "manifests": n_man, "splunk_events": n_spl}
 
 
 def observe(src: Sources, dates: list[str], s: Settings | None = None, now: datetime | None = None, raise_alerts: bool = True) -> dict:

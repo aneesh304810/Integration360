@@ -127,7 +127,9 @@ def dbt_rows(payload: dict) -> dict:
     b = bd(payload.get("business_date") or ((rr.get("args") or {}).get("vars") or {}).get("business_date"))
     results = rr.get("results") or []
     states = [str(r.get("status") or "") for r in results]
-    state = "failed" if any(s in ("fail", "error", "runtime error") for s in states) else ("success" if results else "running")
+    state = "failed" if any(s in ("fail", "error", "runtime error") for s in states) else ("success" if results else None)
+    if "state" in payload:                       # an event-derived posting says what it knows about the run's state, or None to leave it alone
+        state = str(payload["state"]) if payload["state"] else None
     starts = [ts(((r.get("timing") or [{}])[0] or {}).get("started_at")) for r in results]
     starts = [s for s in starts if s]
     run = {"run_key": run_key, "dag_id": dag[:200], "run_id": inv[:200], "business_date": b, "state": state, "source": "dbt",

@@ -44,6 +44,18 @@ callbacks (`integration/airflow/i360_callbacks.py`), the dbt post-run script
 hub's registries directly. With `AIRFLOW_API_URL` and `I360_DBT_ARTIFACTS` set
 it pulls as well. All three leave identical rows, so any mix is safe.
 
+## Where the dbt artifacts come from
+
+The task pods are ephemeral: their stdout goes to the cluster log collector,
+to Splunk and, as a second sink, to this service's listener. So:
+
+| Artifact | Where it is | How the service gets it |
+|---|---|---|
+| dbt run results (model and test outcomes per node) | the dbt JSON log in the pod's stdout, in Splunk, in the listener's stream | the listener reads `dbt --log-format json` as it is: `MainReportArgs` gives the business date, `NodeFinished` a model or test row, `EndOfRunSummary` the run's state; the pod labels the forwarder attaches give the DAG, run and task. Or the Splunk connector pulls the same lines by search since the last pull. |
+| Airflow task outcomes | the task runner's lines in the same stream; the metadata database; the REST API | the listener, the database reader, the REST pull, or the callbacks |
+| the loader's EVENT lines | the same stream | the listener, as they are |
+| `manifest.json` (lineage) | not in the logs; produced by `dbt compile` in the image build | the CI step `integration/ci/post_manifest.py` posts it once per build, so lineage follows the deployed code version. The artifacts volume, when one exists, is read too. |
+
 ## Column lineage, with the bad data on it
 
 The dbt manifest's compiled SQL is parsed once per manifest version (CTEs and

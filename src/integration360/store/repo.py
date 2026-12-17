@@ -23,7 +23,10 @@ def upsert(table: Table, key: str, row: dict) -> None:
     with db.engine().begin() as c:
         exists = c.execute(select(table.c[key]).where(table.c[key] == clean[key])).first()
         if exists:
-            c.execute(table.update().where(table.c[key] == clean[key]).values(**{k: v for k, v in clean.items() if k != key}))
+            # a later, partial posting (a log event without the business date, say) keeps what an earlier one knew
+            upd = {k: v for k, v in clean.items() if k != key and v is not None}
+            if upd:
+                c.execute(table.update().where(table.c[key] == clean[key]).values(**upd))
         else:
             c.execute(table.insert().values(**clean))
 
@@ -106,6 +109,12 @@ def recent(days: int) -> tuple[list[dict], list[dict], list[dict]]:
     for t in tests:
         t.pop("bad_rows_json", None)
     return runs, tasks, tests
+
+
+def get_run(run_key: str) -> dict | None:
+    with db.engine().connect() as c:
+        r = c.execute(select(i360_run).where(i360_run.c.run_key == run_key)).first()
+    return dict(r._mapping) if r else None
 
 
 def runs_for(dag_id: str, limit: int = 20, business_date: str | None = None) -> list[dict]:
