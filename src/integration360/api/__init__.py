@@ -10,5 +10,7 @@ for r in (estate_router.router, channel_routers.router, process_router.router, e
 hec = APIRouter()
 hec.add_api_route("/services/collector/event", listener_router.hec, methods=["POST"], include_in_schema=False)
 hec.add_api_route("/services/collector", listener_router.hec, methods=["POST"], include_in_schema=False)
+hec.add_api_route("/services/collector/ack", listener_router.hec_ack, methods=["POST"], include_in_schema=False)
+hec.add_api_route("/services/collector/health", listener_router.hec_health, methods=["GET"], include_in_schema=False)
 
 __all__ = ["api", "hec"]

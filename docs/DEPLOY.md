@@ -31,6 +31,14 @@ tasks: give the service a read-only user on a replica
 `pip install "integration360[airflowdb]"`). The REST API is then needed only
 for the one error line of a failed task; the listener supplies it as well.
 
+## The store in the hub database
+
+Set `I360_STORE_URL` to the Integration 360 hub database (Oracle, driver
+`oracle+oracledb`) as the store owner. Review `integration360 ddl --dialect
+oracle` with the DBA or let the service create the tables on first start;
+`sql/i360_store_schema.sql` has the grants for the store owner and the
+read-only source reader. Retention runs daily from `rules.yml`.
+
 ## When the artifacts are in the logs
 
 With ephemeral task pods the run results are in the dbt JSON log, in

@@ -7,6 +7,7 @@ the stable event id. The stream, the replay and the listener's own health are
 read here too."""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -39,13 +40,58 @@ async def ingest(request: Request):
 @router.post("/services/collector/event", status_code=200, include_in_schema=True)
 @router.post("/services/collector", status_code=200, include_in_schema=False)
 async def hec(request: Request):
-    """Splunk HEC compatible: one JSON object, or several concatenated or newline-separated. Answers the way HEC does."""
+    """Splunk HEC compatible: one JSON object, or several concatenated or newline-separated. Answers the way HEC does, and with
+    indexer acknowledgement when the sender uses a channel: the ackId is handed out only after the rows are written, so an
+    acknowledged event is a stored event."""
     raw = await _verified_body(request)
     try:
         r = ingest_events(raw, source="hec")
     except ValueError as e:
         return {"text": f"Invalid data format: {e}", "code": 6}
-    return {"text": "Success", "code": 0, **r}
+    out = {"text": "Success", "code": 0, **r}
+    channel = request.headers.get("x-splunk-request-channel")
+    if channel:
+        out["ackId"] = _acks.issue(channel)
+    return out
+
+
+@router.post("/services/collector/ack", status_code=200, include_in_schema=False)
+async def hec_ack(request: Request):
+    """{"acks": [ids]} -> {"acks": {id: true|false}}. Every id this service issued is true: the write happened before the id was given."""
+    raw = await _verified_body(request)
+    try:
+        body = json.loads(raw or b"{}")
+    except ValueError:
+        body = {}
+    channel = request.headers.get("x-splunk-request-channel") or ""
+    ids = body.get("acks") if isinstance(body, dict) else None
+    return {"acks": {str(i): _acks.known(channel, i) for i in (ids or [])}}
+
+
+@router.get("/services/collector/health", include_in_schema=False)
+def hec_health():
+    return {"text": "HEC is healthy", "code": 17}
+
+
+class _Acks:
+    """Ack ids per channel, in memory. An id is known once issued, and nothing is issued before the batch is stored."""
+
+    def __init__(self):
+        self.next: dict[str, int] = {}
+
+    def issue(self, channel: str) -> int:
+        n = self.next.get(channel, 0)
+        self.next[channel] = n + 1
+        return n
+
+    def known(self, channel: str, ack_id) -> bool:
+        try:
+            return int(ack_id) < self.next.get(channel, 0)
+        except (TypeError, ValueError):
+            return False
+
+
+_acks = _Acks()
 
 
 @router.get("/events/stream")

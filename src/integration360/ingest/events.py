@@ -57,7 +57,11 @@ WRAPPER_KEYS = {"event", "time", "host", "source", "sourcetype", "index", "field
 def unwrap(item) -> dict:
     """HEC format {event: {...}, time, host, source, sourcetype} or a bare event; a string event is a JSON line or a loader EVENT line."""
     if isinstance(item, str):
-        return _from_text(item)
+        parsed = _from_text(item)
+        # a line from the archive or Splunk may itself be a collector record: {message, kubernetes, @timestamp, ...}
+        if isinstance(parsed, dict) and "event" not in parsed and ("message" in parsed or "_raw" in parsed or "kubernetes" in parsed):
+            return unwrap(parsed)
+        return parsed
     if not isinstance(item, dict):
         return {}
     # HEC wrapper {event, time, host, source, sourcetype, index, fields}, a Vector record {message, kubernetes, @timestamp, ...}, or a bare event

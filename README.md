@@ -72,6 +72,26 @@ returns it in the shape CP 360's column-wire drawing reads, and
 marts. Manifests arrive from the artifacts volume on each pull, or from the
 post-run script with `--lineage`. Needs the `lineage` extra (sqlglot).
 
+## The store is the archive
+
+Every structured event lands once in the store with a stable id; the runs,
+tasks, tests and verdicts are derived from it and the replay endpoint rebuilds
+them from it. Raw log text is never stored: the listener keeps the allowlisted
+fields and one redacted detail line, which is why the store holds no client
+data and Splunk stays the place for forensic search. In production the store
+is the Integration 360 hub database on Oracle: `integration360 ddl` prints the
+tables for the DBA to review, `init-store` creates them, and
+`sql/i360_store_schema.sql` carries the grants. Retention is in `rules.yml`
+(events 90 days, derived rows 13 months, notes forever) and the purge runs
+once a day or with `integration360 purge`.
+
+Durability is two layers: the collector retries into its buffer, and the
+collector endpoint hands out a HEC acknowledgement id only after the rows are
+written, so Vector can run with acknowledgements on. For what falls out of
+the buffer, give the collector a second output to a file sink and point
+`I360_EVENT_ARCHIVE` at it: the folder is ingested on every pull and
+`integration360 replay --from <dir>` reads it in full, with the same dedupe.
+
 ## Connecting it: the admin
 
 ```bash

@@ -18,6 +18,12 @@ def main(argv=None) -> int:
     pl.add_argument("--since-minutes", type=int, default=30)
     sub.add_parser("sources", help="which sources are connected")
     sub.add_parser("validate", help="check pipelines.yml, schema_registry.yml, taxonomy.yml and rules.yml against each other")
+    sub.add_parser("purge", help="apply the retention rules now and report what was deleted")
+    rp = sub.add_parser("replay", help="read an event archive folder in full (every file, dedupe on the stable id) and re-derive runs, tasks and tests")
+    rp.add_argument("--from", dest="folder", required=True, help="the folder the collector's file sink writes to")
+    dd = sub.add_parser("ddl", help="print the store's CREATE statements for a DBA to review (the service can also create them itself on first start)")
+    dd.add_argument("--dialect", default="oracle", choices=["oracle", "sqlite", "postgresql"])
+    sub.add_parser("init-store", help="create the store's tables in I360_STORE_URL now (idempotent)")
     ad = sub.add_parser("admin", help="enter and test each connector's address, user id and password; writes the secrets file")
     ad.add_argument("action", nargs="?", default="setup", choices=["setup", "test", "show"], help="setup (prompt), test (check all), show (masked values)")
     ad.add_argument("--only", default="", help="comma-separated connector keys, e.g. oracle,airflow")
@@ -69,6 +75,43 @@ def main(argv=None) -> int:
         print(f"\nwritten to {path}; start the service with `integration360 serve` or restart the pod", file=sys.stderr)
         return 0
 
+    if a.cmd == "ddl":
+        from sqlalchemy.dialects import oracle, postgresql, sqlite
+        from sqlalchemy.schema import CreateIndex, CreateTable
+        from .store.schema import metadata
+        d = {"oracle": oracle, "sqlite": sqlite, "postgresql": postgresql}[a.dialect].dialect()
+        print(f"-- Integration 360 store, {a.dialect}: the service's own tables. Run as the store owner; the service also creates them itself on first start.")
+        for t in metadata.sorted_tables:
+            print(str(CreateTable(t).compile(dialect=d)).strip() + ";")
+            for ix in t.indexes:
+                print(str(CreateIndex(ix).compile(dialect=d)).strip() + ";")
+        return 0
+    if a.cmd == "init-store":
+        from .config import settings
+        from .store import db
+        from .store.schema import metadata
+        db.engine()
+        print(f"store {settings().store_url.split('://')[0]}: {len(metadata.sorted_tables)} table(s) present or created: " + ", ".join(t.name for t in metadata.sorted_tables))
+        return 0
+    if a.cmd == "purge":
+        from .store import db
+        from .store.retention import purge
+        db.engine()
+        print(json.dumps(purge(), indent=1, default=str))
+        return 0
+    if a.cmd == "replay":
+        from .adapters import ArchiveReader
+        from .ingest import ingest_events
+        from .store import db
+        db.engine()
+        rdr = ArchiveReader(a.folder)
+        if not rdr.available:
+            print("folder not found:", a.folder, file=sys.stderr)
+            return 2
+        lines = rdr.lines(None)
+        res = ingest_events(lines, source="archive")
+        print(json.dumps({"files": len(rdr.files()), "lines": len(lines), **res}))
+        return 0
     if a.cmd == "validate":
         from .config import settings
         from .rules import validate

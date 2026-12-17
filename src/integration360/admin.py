@@ -34,6 +34,8 @@ CONNECTORS = [
                 {"env": "AIRFLOW_API_TOKEN", "label": "Bearer token (instead of user and password)", "secret": True, "placeholder": ""}]},
     {"key": "airflow_db", "title": "Airflow metadata database (pull mode, read-only replica)", "why": "dag_run and task_instance straight from the database: no API user, no pagination; the REST API is then only used for a failed task's log line",
      "fields": [{"env": "AIRFLOW_DB_URL", "label": "Database URL (user and password inside)", "secret": True, "placeholder": "postgresql+psycopg://<user>:<password>@<replica-host>:5432/airflow"}]},
+    {"key": "archive", "title": "Event archive (a folder the collector's file sink writes to)", "why": "the independent archive: ingested on each pull, replayed in full with `integration360 replay --from`",
+     "fields": [{"env": "I360_EVENT_ARCHIVE", "label": "Folder", "secret": False, "placeholder": "/mnt/event-archive"}]},
     {"key": "splunk", "title": "Splunk (pull mode for the task pods' log stream)", "why": "the dbt JSON log, the Airflow task runner's lines and the loader's EVENT lines, searched by index since the last pull; the same events the listener takes from the forwarder",
      "fields": [{"env": "SPLUNK_URL", "label": "Management URL", "secret": False, "placeholder": "https://<splunk-search-head>:8089"},
                 {"env": "SPLUNK_TOKEN", "label": "Token (search on the index)", "secret": True, "placeholder": ""},
@@ -181,6 +183,15 @@ def check(key: str, transport: httpx.BaseTransport | None = None) -> dict:
                 return _r(False, f"Airflow answered HTTP {r.status_code}")
             n = (r.json() or {}).get("total_entries")
             return _r(True, f"connected; {n} active DAG(s)", {"url": _mask_host(s.airflow_url)})
+        if key == "archive":
+            f = e("I360_EVENT_ARCHIVE", "")
+            if not f:
+                return _r(None, "not configured")
+            from .adapters import ArchiveReader
+            rdr = ArchiveReader(f)
+            if not rdr.available:
+                return _r(False, "folder not found or not mounted")
+            return _r(True, f"readable; {len(rdr.files())} archive file(s)", {"dir": f})
         if key == "splunk":
             if not (s.splunk_url and s.splunk_index):
                 return _r(None, "not configured (the forwarder's second sink feeds the listener directly)")

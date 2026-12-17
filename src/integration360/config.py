@@ -47,6 +47,7 @@ class Settings:
     airflow_user: str = ""
     airflow_password: str = ""
     airflow_token: str = ""
+    event_archive: str = ""             # a folder the collector's file sink writes to: the independent event archive
     splunk_url: str = ""
     splunk_token: str = ""
     splunk_index: str = ""
@@ -122,7 +123,7 @@ class Settings:
             },
             airflow_url=env("AIRFLOW_API_URL").rstrip("/"), airflow_user=env("AIRFLOW_API_USER"), airflow_password=env("AIRFLOW_API_PASSWORD"),
             airflow_token=env("AIRFLOW_API_TOKEN"), airflow_db_url=env("AIRFLOW_DB_URL"),
-            splunk_url=env("SPLUNK_URL").rstrip("/"), splunk_token=env("SPLUNK_TOKEN"), splunk_index=env("SPLUNK_INDEX"), splunk_sourcetypes=env("SPLUNK_SOURCETYPES"), splunk_search=env("SPLUNK_SEARCH"), dbt_artifacts=env("I360_DBT_ARTIFACTS"),
+            event_archive=env("I360_EVENT_ARCHIVE"), splunk_url=env("SPLUNK_URL").rstrip("/"), splunk_token=env("SPLUNK_TOKEN"), splunk_index=env("SPLUNK_INDEX"), splunk_sourcetypes=env("SPLUNK_SOURCETYPES"), splunk_search=env("SPLUNK_SEARCH"), dbt_artifacts=env("I360_DBT_ARTIFACTS"),
             gateway_url=env("I360_GATEWAY_URL").rstrip("/"), gateway_token=env("I360_GATEWAY_TOKEN"),
             schema_registry_file=env("I360_SCHEMA_REGISTRY_FILE"), pipelines_file=env("I360_PIPELINES_FILE", "config/pipelines.yml"),
             webhook_secret=env("I360_WEBHOOK_SECRET"), ingest_token=env("I360_INGEST_TOKEN"),

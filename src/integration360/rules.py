@@ -128,6 +128,11 @@ def validate(s: Settings | None = None) -> list[str]:
     for k, v in th.items():
         if not isinstance(v, (int, float)) or v < 0:
             problems.append(f"rules.yml thresholds.{k}: must be a number >= 0, not '{v}'")
+    for k, v in (r.get("retention") or {}).items():
+        if k not in ("events_days", "runs_days", "tests_days", "verdicts_days", "rollups_days", "alerts_days", "notes_days"):
+            problems.append(f"rules.yml retention.{k}: not a retention key")
+        elif not isinstance(v, (int, float)) or v < 0:
+            problems.append(f"rules.yml retention.{k}: must be a number of days >= 0, not '{v}'")
     for d in (r.get("calendar") or {}).get("holidays") or []:
         try:
             date.fromisoformat(str(d)[:10])

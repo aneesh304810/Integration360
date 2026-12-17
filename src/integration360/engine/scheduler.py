@@ -23,6 +23,7 @@ class Scheduler:
         self._thread: threading.Thread | None = None
         self.last_cycle: dict | None = None
         self.last_since = datetime.now(timezone.utc) - timedelta(hours=6)
+        self.last_purge: str | None = None
 
     def start(self) -> None:
         if self.every <= 0 or self._thread:
@@ -38,7 +39,14 @@ class Scheduler:
         self.last_since = datetime.now(timezone.utc)
         pulled = pull(self.src, since)
         res = observe(self.src, business_dates(back=1))
-        self.last_cycle = {"pulled": pulled, "verdicts": len(res["verdicts"]), "gaps": len(res["gaps"]), "alerts_raised": len(res["alerts_raised"]), "at": res["computed_at"]}
+        purged = None
+        today = datetime.now(timezone.utc).date().isoformat()
+        if self.last_purge != today:
+            from ..store.retention import purge
+            purged = purge()
+            self.last_purge = today
+        self.last_cycle = {"pulled": pulled, "verdicts": len(res["verdicts"]), "gaps": len(res["gaps"]), "alerts_raised": len(res["alerts_raised"]), "at": res["computed_at"],
+                           "purged": purged}
         return self.last_cycle
 
     def _loop(self) -> None:

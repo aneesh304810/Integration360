@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from ..config import Settings, settings
 from .airflow_db_reader import AirflowDbReader
+from .archive_reader import ArchiveReader
 from .airflow_reader import AirflowReader
 from .dbt_results_reader import DbtResultsReader
 from .error_reader import classify, taxonomy
@@ -19,7 +20,7 @@ from .oracle_control_reader import OracleControlReader
 from .splunk_reader import SplunkReader
 from .schema_registry_reader import SchemaRegistryReader, configs_from_contracts, drift, unknown_codes
 
-__all__ = ["AirflowDbReader", "AirflowReader", "DbtResultsReader", "EventReader", "GatewayReader", "HubReader", "InboxReader", "LandingTrailerReader", "LoaderStatusReader",
+__all__ = ["AirflowDbReader", "AirflowReader", "ArchiveReader", "DbtResultsReader", "EventReader", "GatewayReader", "HubReader", "InboxReader", "LandingTrailerReader", "LoaderStatusReader",
            "OracleControlReader", "SchemaRegistryReader", "FakeSource", "OracleSource", "Source", "Sources", "build", "classify", "taxonomy", "drift",
            "unknown_codes", "gateway_stats", "configs_from_contracts", "SplunkReader"]
 
@@ -44,6 +45,7 @@ class Sources:
         self.dbt = dbt or DbtResultsReader(s.dbt_artifacts)
         self.landing = landing or LandingTrailerReader(os.environ.get("I360_LANDING_FOLDER", "").strip())
         self.inbox = InboxReader()
+        self.archive = ArchiveReader(s.event_archive)
         self.splunk = splunk or SplunkReader(s.splunk_url, s.splunk_token, s.splunk_index, s.splunk_sourcetypes, s.splunk_search)
         self.source = source
 
@@ -61,6 +63,7 @@ class Sources:
             "dbt_artifacts": {"available": self.dbt.available, "reason": self.dbt.reason or ("" if self.dbt.available else "I360_DBT_ARTIFACTS not set: push mode only")},
             "landing": {"available": self.landing.available, "reason": "" if self.landing.available else "I360_LANDING_FOLDER not mounted"},
             "inbox": {"available": False, "reason": self.inbox.reason},
+            "archive": {"available": self.archive.available, "reason": self.archive.reason or ("" if self.archive.available else "I360_EVENT_ARCHIVE not set: no file archive to backfill from")},
             "splunk": {"available": self.splunk.available, "reason": self.splunk.reason or ("" if self.splunk.available else "SPLUNK_URL and SPLUNK_INDEX not set: the listener takes the stream from the forwarder instead")},
         }
 

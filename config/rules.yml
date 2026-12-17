@@ -28,6 +28,15 @@ gate:
   system_event: EDB                 # the system event that completes the event arm (event 2, batch-date flip)
   file_arm_frequency: DAILY         # the delivery frequency the file arm counts as expected
 
+retention:                          # days each kind of row is kept; 0 keeps forever
+  events_days: 90                   # the structured events (the archive): the derived rows outlive them
+  runs_days: 400                    # runs and their tasks, 13 months
+  tests_days: 400
+  verdicts_days: 400
+  rollups_days: 800
+  alerts_days: 400
+  notes_days: 0                     # what people wrote stays
+
 calendar:
   weekend: [SAT, SUN]
   holidays:                         # dates on which nothing is expected; ISO dates
