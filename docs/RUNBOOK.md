@@ -322,6 +322,20 @@ credentials in the Secret; the pod starts and the tables appear in the store
 owner's schema; `GET /integration360/health` reports the store and the Oracle
 reader as connected.
 
+## Checklist: the order of operations
+
+- [ ] DBA runs the grants from `sql/i360_store_schema.sql` with the five placeholders filled
+- [ ] Store owner reviews and runs the output of `integration360 ddl --dialect oracle`, or leaves it to first start
+- [ ] Image built and tagged with the commit, by Jenkins or one of the two fallbacks
+- [ ] Secret created from the command line: reader user and password, ingest token, Airflow database URL
+- [ ] Manifest copy filled: DSN, the three schema owners, Airflow URL, store URL, image, PVC names, namespace
+- [ ] `oc apply`, rollout green, route known
+- [ ] `GET /integration360/health` reports the store and the Oracle reader connected
+- [ ] `POST /integration360/observe` returns verdicts for today
+- [ ] One of the three ways in wired; the forwarder's second output first when it can be
+- [ ] CP 360 console's API base pointed at the route; Run console and Lineage tab show live rows
+- [ ] Before a second replica: store moved to the hub schema
+
 ## What must not happen
 
 - No filled manifest, `.env`, or secret in a commit.
