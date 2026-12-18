@@ -141,3 +141,57 @@ def test_airflow_metadata_database_reader(env, tmp_path, monkeypatch):
     assert bad["state"] == "failed" and "nowhere.invalid" not in json.dumps(bad)
     monkeypatch.delenv("AIRFLOW_DB_URL")
     reset_settings()
+
+
+def test_setup_skips_user_and_password_after_a_url_dsn_and_survives_end_of_input(tmp_path, monkeypatch):
+    """A DSN pasted as oracle+oracledb://user:pw@host/svc answers the user and password prompts; Ctrl+Z / EOF keeps what was entered."""
+    import builtins, getpass
+    from integration360 import admin as adm
+    from integration360.cli import main
+    for k in ("I360_ORACLE_DSN", "I360_ORACLE_USER", "I360_ORACLE_PASSWORD", "I360_ORACLE_SCHEMA", "I360_RAW_SCHEMA"):
+        monkeypatch.delenv(k, raising=False)       # also restores the environment after apply() has written into it
+    asked, answers = [], iter(["oracle+oracledb://ctl_reader:pw1@ctl-host:2000/ctl", EOFError()])
+
+    def fake_input(prompt):
+        asked.append(prompt)
+        v = next(answers)
+        if isinstance(v, BaseException):
+            raise v
+        return v
+    monkeypatch.setattr(builtins, "input", fake_input)
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: (asked.append(prompt), "")[1])
+    monkeypatch.setattr(adm, "check", lambda key, transport=None: {"state": "ok", "detail": "stub", "ok": True})
+    f = tmp_path / ".env"
+    assert main(["admin", "setup", "--only", "oracle", "--file", str(f)]) == 0
+    text = f.read_text()
+    assert "I360_ORACLE_DSN=oracle+oracledb://ctl_reader:pw1@ctl-host:2000/ctl" in text
+    assert not any("User id" in p or "Password" in p for p in asked)          # answered by the URL
+    assert any("Control schema owner" in p for p in asked)                     # still asked: the owner may differ from the user
+    from integration360.config import Settings, reset_settings
+    s = Settings.from_env()
+    assert (s.oracle_dsn, s.oracle_user, s.oracle_password) == ("ctl-host:2000/ctl", "ctl_reader", "pw1")
+    reset_settings()
+
+
+def test_setup_keeps_what_was_entered_when_interrupted(tmp_path, monkeypatch):
+    import builtins, getpass
+    from integration360 import admin as adm
+    from integration360.cli import main
+    for k in ("I360_ORACLE_DSN", "I360_ORACLE_USER", "I360_ORACLE_PASSWORD", "I360_ORACLE_SCHEMA", "I360_RAW_SCHEMA"):
+        monkeypatch.delenv(k, raising=False)
+    answers = iter(["ctl-host:2000/ctl", "reader", KeyboardInterrupt()])
+
+    def fake_input(prompt):
+        v = next(answers)
+        if isinstance(v, BaseException):
+            raise v
+        return v
+    monkeypatch.setattr(builtins, "input", fake_input)
+    monkeypatch.setattr(getpass, "getpass", fake_input)
+    monkeypatch.setattr(adm, "check", lambda key, transport=None: {"state": "ok", "detail": "stub", "ok": True})
+    f = tmp_path / ".env"
+    assert main(["admin", "setup", "--only", "oracle", "--file", str(f)]) == 130
+    text = f.read_text()
+    assert "I360_ORACLE_DSN=ctl-host:2000/ctl" in text and "I360_ORACLE_USER=reader" in text
+    from integration360.config import reset_settings
+    reset_settings()

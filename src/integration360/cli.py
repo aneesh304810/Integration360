@@ -56,18 +56,35 @@ def main(argv=None) -> int:
                 worst = max(worst, 1 if r["state"] == "failed" else 0)
             return worst
         import getpass
-        print(f"Integration 360 connectors. Values go to {path} (owner read/write only, ignored by git). Enter to keep, '-' to clear.", file=sys.stderr)
+        print(f"Integration 360 connectors. Values go to {path} (owner read/write only, ignored by git). Enter to keep, '-' to clear, "
+              f"Ctrl+C to stop (what you have entered so far is kept).", file=sys.stderr)
         for c in conns:
             print(f"\n[{c['key']}] {c['title']}\n    {c['why']}", file=sys.stderr)
-            values = {}
-            for f in c["fields"]:
-                have = adm.current()[f["env"]]
-                shown = "(set)" if (f["secret"] and have) else (have or "(empty)")
-                prompt = f"    {f['label']} [{shown}]: "
-                v = getpass.getpass(prompt) if f["secret"] else input(prompt)
-                if v == "":
-                    continue
-                values[f["env"]] = "" if v == "-" else v
+            values, skip = {}, set()
+            try:
+                for f in c["fields"]:
+                    if f["env"] in skip:
+                        continue
+                    have = adm.current()[f["env"]]
+                    shown = "(set)" if (f["secret"] and have) else (have or "(empty)")
+                    prompt = f"    {f['label']} [{shown}]: "
+                    try:
+                        v = getpass.getpass(prompt) if f["secret"] else input(prompt)
+                    except EOFError:        # end of input: keep the rest as it is
+                        break
+                    if v == "":
+                        continue
+                    values[f["env"]] = "" if v == "-" else v
+                    # a DSN given as a URL with user:password@ already answers the next two prompts
+                    if f["env"].endswith("_DSN") and "://" in v and "@" in v:
+                        base = f["env"][: -len("_DSN")]
+                        skip.update({base + "_USER", base + "_PASSWORD"})
+                        print("    (user id and password taken from the URL; the password is masked wherever it is shown)", file=sys.stderr)
+            except KeyboardInterrupt:
+                if values:
+                    adm.apply(values, persist=True, path=path)
+                print(f"\nstopped; {len(values)} value(s) of [{c['key']}] kept in {path}", file=sys.stderr)
+                return 130
             if values:
                 adm.apply(values, persist=True, path=path)
             r = adm.check(c["key"])
