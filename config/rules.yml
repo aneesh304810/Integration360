@@ -28,8 +28,14 @@ gate:
   system_event: EDB                 # the system event that completes the event arm (event 2, batch-date flip)
   file_arm_frequency: DAILY         # the delivery frequency the file arm counts as expected
 
-target:                             # the target layer (the marts), read over its own connection
-  date_column: BUSINESS_DATE        # the column the mart counts are filtered on, per business date
+intermediate:                       # stage 2's INT_* tables, read over the staging connection
+  date_column: BUSINESS_DATE        # one business date per row
+  date_mode: equals                 # rows WHERE date = the business date
+
+target:                             # stage 3, the marts: current-state tables and views, read over the target connection
+  date_column: UPD_DATE             # no business date in the target; the last-updated date is what there is
+  date_mode: on_or_after            # rows updated on or after the business date count as landed; the table's total is reported beside
+  writer_column: UPD_USER           # with I360_TARGET_WRITER set (the user id the loads run as), only that user's rows count
 
 retention:                          # days each kind of row is kept; 0 keeps forever
   events_days: 90                   # the structured events (the archive): the derived rows outlive them

@@ -59,14 +59,42 @@ def test_held_reads_the_staging_connection_only():
 
 def test_target_reader_counts_marts_per_date_and_never_selects_values():
     tgt = Recording({"COUNT(*) AS cnt": lambda b: [{"cnt": 32503}]})
-    rdr = TargetReader(tgt, "MART_OWNER", "BUSINESS_DATE")
+    rdr = TargetReader(tgt, "MART_OWNER", "BUSINESS_DATE")       # equals mode: a date-partitioned table
     out = rdr.counts(["position", "OTHER_OWNER.open_trade"], "2026-12-01")
     assert out == [{"table": "POSITION", "rows": 32503}, {"table": "OTHER_OWNER.OPEN_TRADE", "rows": 32503}]
     assert "MART_OWNER.POSITION" in tgt.sql[0][0] and "OTHER_OWNER.OPEN_TRADE" in tgt.sql[1][0]
     assert all(q.strip().upper().startswith("SELECT COUNT(*)") for q, _ in tgt.sql)
+    assert all("TRUNC(BUSINESS_DATE) = TO_DATE" in q for q, _ in tgt.sql)
     assert rdr.counts(["bad name;"], "2026-12-01")[0]["error"] == "bad identifier"
     off = TargetReader(None)
     assert not off.available and "I360_TARGET_DSN" in off.reason
+
+
+def test_target_current_state_tables_count_rows_updated_since_the_date_by_the_loading_user():
+    """Stage 3 has no business date: UPD_DATE and UPD_USER. Landed = rows updated on or after the date by the loader; total beside it."""
+    def answer(binds):
+        return [{"cnt": 41 if "writer" in binds else 900}]
+    tgt = Recording({"COUNT(*) AS cnt FROM MART_OWNER.SWP_ENTITY_VW WHERE": answer, "COUNT(*) AS cnt FROM MART_OWNER.SWP_ENTITY_VW": [{"cnt": 900}]})
+    rdr = TargetReader(tgt, "MART_OWNER", "UPD_DATE", mode="on_or_after", writer_column="UPD_USER", writer="LOADER_USER")
+    out = rdr.counts(["swp_entity_vw"], "2026-12-15")
+    assert out == [{"table": "SWP_ENTITY_VW", "rows": 41, "total": 900}]
+    q, binds = tgt.sql[0]
+    assert "TRUNC(UPD_DATE) >= TO_DATE(:bd" in q and "UPD_USER = :writer" in q and binds == {"bd": "2026-12-15", "writer": "LOADER_USER"}
+    assert tgt.sql[1][1] == {} and "WHERE" not in tgt.sql[1][0]
+    # no writer configured: the date filter alone
+    rdr2 = TargetReader(tgt, "MART_OWNER", "UPD_DATE", mode="on_or_after", writer_column="UPD_USER", writer="")
+    rdr2.counts(["swp_entity_vw"], "2026-12-15")
+    assert "UPD_USER" not in tgt.sql[2][0]
+    # the rules file drives the two layers differently
+    reset_settings()
+    src = Sources(Recording(), settings(), staging=Recording(), target=Recording())
+    assert src.target.mode == "on_or_after" and src.target.date_column == "UPD_DATE" and src.target.writer_column == "UPD_USER"
+    assert src.intermediate.mode == "equals" and src.intermediate.date_column == "BUSINESS_DATE"
+    from integration360.engine.reconciler import reconcile
+    from integration360.config import Pipeline
+    p = Pipeline(id="x", dag_id="d", name="n", channel="file", interfaces=("ACCOUNTS",), marts=("SWP_ENTITY_VW",))
+    row = reconcile({"pipeline": p, "registry": [{"file_name": "ACCOUNTS", "status": "ARCHIVED", "trailer_row_count": 41, "raw_row_count": 41}], "held": [], "marts": out})[0]
+    assert row["landed"] == 41 and row["target_total"] == 900
 
 
 def test_connection_settings_default_to_the_control_connection(monkeypatch):

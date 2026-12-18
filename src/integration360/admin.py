@@ -37,7 +37,8 @@ CONNECTORS = [
      "fields": [{"env": "I360_TARGET_DSN", "label": "DSN", "secret": False, "placeholder": "<host>:<port>/<service>"},
                 {"env": "I360_TARGET_USER", "label": "User id", "secret": False, "placeholder": "a read-only user"},
                 {"env": "I360_TARGET_PASSWORD", "label": "Password", "secret": True, "placeholder": ""},
-                {"env": "I360_TARGET_SCHEMA", "label": "Mart schema owner (optional)", "secret": False, "placeholder": "prefix for marts named without an owner in pipelines.yml"}]},
+                {"env": "I360_TARGET_SCHEMA", "label": "Mart schema owner (optional)", "secret": False, "placeholder": "prefix for marts named without an owner in pipelines.yml"},
+                {"env": "I360_TARGET_WRITER", "label": "Loading user id (optional)", "secret": False, "placeholder": "the UPD_USER the loads write as; set it to count only this pipeline's rows"}]},
     {"key": "airflow", "title": "Airflow REST API (pull mode)", "why": "runs, task instances, the one error line from a failed task's log",
      "fields": [{"env": "AIRFLOW_API_URL", "label": "API URL", "secret": False, "placeholder": "http://<airflow-api-service>.<namespace>.svc:8080/api/v1"},
                 {"env": "AIRFLOW_API_USER", "label": "User id", "secret": False, "placeholder": ""},
@@ -218,7 +219,9 @@ def check(key: str, transport: httpx.BaseTransport | None = None) -> dict:
                 marts = [m for p in s.pipelines for m in p.marts]
                 if marts:
                     from .adapters import TargetReader
-                    c = TargetReader(src, s.target_schema).counts(marts[:1], date.today().isoformat())
+                    tr = s.rules.get("target") or {}
+                    c = TargetReader(src, s.target_schema, str(tr.get("date_column") or "UPD_DATE"), mode=str(tr.get("date_mode") or "on_or_after"),
+                                     writer_column=str(tr.get("writer_column") or ""), writer=s.target_writer).counts(marts[:1], date.today().isoformat())
                     probe = f"; {marts[0]} readable" if c and c[0].get("rows") is not None else f"; {marts[0]} not readable ({src.reason or 'no rows came back'})"
             return _r(True, "connected" + probe, {"dsn": _mask_host(dsn), "user": user})
         if key == "airflow":

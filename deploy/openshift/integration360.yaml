@@ -34,6 +34,7 @@ data:
   I360_STAGING_DSN: "<staging-db-host>:<port>/<service>"   # stage 2 on its own database; remove to read staging over the control connection
   I360_TARGET_DSN: "<target-db-host>:<port>/<service>"     # stage 3, the marts; remove to turn mart counts off
   I360_TARGET_SCHEMA: "<mart-schema-owner>"
+  I360_TARGET_WRITER: "<loading-user-id>"                # the UPD_USER the loads write as; optional
   AIRFLOW_API_URL: "http://<airflow-api-service>.<airflow-namespace>.svc:8080/api/v1"
   I360_DBT_ARTIFACTS: "/mnt/dbt-artifacts"
   I360_LANDING_FOLDER: "/mnt/landing"

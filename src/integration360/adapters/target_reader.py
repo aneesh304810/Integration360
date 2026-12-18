@@ -1,18 +1,26 @@
-"""ADP target_reader: a per-date row counter for a layer of tables, read-only. Used twice: for the target layer
-(the marts, own connection: rows landed) and for stage 2's INT_* tables (the staging connection: rows merged).
-One number per table and business date, never a row value. No SQL joins it to anything; the reconciler lines
-the counts up in memory."""
+"""ADP target_reader: a per-date row counter for a layer of tables, read-only. Used twice:
+
+- stage 2's INT_* tables: one BUSINESS_DATE per row, so the count is rows WHERE date = the business date;
+- the target layer (stage 3): current-state tables and views keyed by UPD_DATE and UPD_USER, with no business date,
+  so the count is rows updated on or after the business date, optionally by the loading user, beside the table's total.
+
+One number per table and business date, never a row value. No SQL joins it to anything; the reconciler lines the
+counts up in memory."""
 from __future__ import annotations
 
 from .oracle import Source, ident
 
 
 class TargetReader:
-    def __init__(self, source: Source | None, schema: str = "", date_column: str = "BUSINESS_DATE", setting: str = "I360_TARGET_DSN"):
+    def __init__(self, source: Source | None, schema: str = "", date_column: str = "BUSINESS_DATE", setting: str = "I360_TARGET_DSN",
+                 mode: str = "equals", writer_column: str = "", writer: str = ""):
         self.src = source
         self.setting = setting
         self.schema = ident(schema) + "." if schema else ""
         self.date_column = ident(date_column or "BUSINESS_DATE")
+        self.mode = "on_or_after" if str(mode).lower() in ("on_or_after", "since", ">=") else "equals"
+        self.writer_column = ident(writer_column) if writer_column else ""
+        self.writer = writer or ""
 
     @property
     def available(self) -> bool:
@@ -30,18 +38,36 @@ class TargetReader:
             return ident(parts[0]) + "." + ident(parts[1])
         return self.schema + ident(table)
 
+    def _where(self) -> tuple[str, bool]:
+        if self.mode == "equals":
+            w = f"TRUNC({self.date_column}) = TO_DATE(:bd, 'YYYY-MM-DD')"
+        else:
+            w = f"TRUNC({self.date_column}) >= TO_DATE(:bd, 'YYYY-MM-DD')"
+        if self.writer_column and self.writer:
+            return w + f" AND {self.writer_column} = :writer", True
+        return w, False
+
     def counts(self, tables, business_date: str) -> list[dict]:
-        """[{'table', 'rows'}] for the date; rows is None when the table could not be read (the reason is kept)."""
+        """[{'table', 'rows', 'total'?}] for the date; rows is None when the table could not be read (the reason is kept).
+        In on_or_after mode `total` is the table's whole row count, since a current-state table is not partitioned by date."""
         out = []
+        where, with_writer = self._where()
         for t in tables or ():
             try:
                 name = self._name(str(t))
             except ValueError:
                 out.append({"table": str(t).upper(), "rows": None, "error": "bad identifier"})
                 continue
-            got = self.src.query(f"SELECT COUNT(*) AS cnt FROM {name} WHERE {self.date_column} = TO_DATE(:bd, 'YYYY-MM-DD')", {"bd": business_date}) if self.src else []
-            if got:
-                out.append({"table": str(t).upper(), "rows": int(got[0].get("cnt") or 0)})
-            else:
+            binds = {"bd": business_date}
+            if with_writer:
+                binds["writer"] = self.writer
+            got = self.src.query(f"SELECT COUNT(*) AS cnt FROM {name} WHERE {where}", binds) if self.src else []
+            if not got:
                 out.append({"table": str(t).upper(), "rows": None, "error": self.src.reason if self.src else "no connection"})
+                continue
+            row = {"table": str(t).upper(), "rows": int(got[0].get("cnt") or 0)}
+            if self.mode == "on_or_after":
+                tot = self.src.query(f"SELECT COUNT(*) AS cnt FROM {name}", {})
+                row["total"] = int(tot[0].get("cnt") or 0) if tot else None
+            out.append(row)
         return out

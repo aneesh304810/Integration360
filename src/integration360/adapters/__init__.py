@@ -37,10 +37,14 @@ class Sources:
         self.control = OracleControlReader(source)
         self.staging_source = staging or source
         self.hub = HubReader(source, s.oracle_schema, s.staging_schema, s.raw_schema, staging_source=self.staging_source)
-        date_col = str((s.rules.get("target") or {}).get("date_column") or "BUSINESS_DATE")
-        self.target = TargetReader(target, s.target_schema, date_col)
-        # stage 2's INT_* tables: incremental merge per business date, no DQ columns; counted over the staging connection
-        self.intermediate = TargetReader(self.staging_source, s.staging_schema, date_col, setting="I360_STAGING_DSN")
+        tr = s.rules.get("target") or {}
+        # stage 3: current-state tables and views keyed by UPD_DATE / UPD_USER, no business date: rows updated on or after the date
+        self.target = TargetReader(target, s.target_schema, str(tr.get("date_column") or "UPD_DATE"), mode=str(tr.get("date_mode") or "on_or_after"),
+                                   writer_column=str(tr.get("writer_column") or ""), writer=s.target_writer)
+        ir = s.rules.get("intermediate") or {}
+        # stage 2's INT_* tables: incremental merge, one BUSINESS_DATE per row, no DQ columns; counted over the staging connection
+        self.intermediate = TargetReader(self.staging_source, s.staging_schema, str(ir.get("date_column") or "BUSINESS_DATE"), setting="I360_STAGING_DSN",
+                                         mode=str(ir.get("date_mode") or "equals"))
         self.loaders = LoaderStatusReader(source)
         self.events = EventReader(source)
         self.gateway = gateway or GatewayReader(source, s.gateway_url, s.gateway_token)

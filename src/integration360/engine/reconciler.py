@@ -15,6 +15,8 @@ def reconcile(ctx: dict) -> list[dict]:
     held_by_model = {str(h.get("model") or "").lower(): h for h in ctx.get("held") or []}
     mart_counts = [m.get("rows") for m in ctx.get("marts") or [] if m.get("rows") is not None]
     landed = sum(int(x) for x in mart_counts) if mart_counts else None
+    mart_totals = [m.get("total") for m in ctx.get("marts") or [] if m.get("total") is not None]
+    target_total = sum(int(x) for x in mart_totals) if mart_totals else None
     int_counts = [m.get("rows") for m in ctx.get("intermediate") or [] if m.get("rows") is not None]
     merged = sum(int(x) for x in int_counts) if int_counts else None
     for r in ctx.get("registry") or []:
@@ -22,7 +24,7 @@ def reconcile(ctx: dict) -> list[dict]:
         held = sum(int(h.get("held_rows") or 0) for h in held_by_model.values())
         staged = sum(int(h.get("total_rows") or 0) for h in held_by_model.values()) or None
         row = {"interface": r.get("file_name"), "status": r.get("status"), "promised": promised, "loaded": loaded, "staged": staged,
-               "held": held if held_by_model else None, "passed": (staged - held) if staged is not None else None, "merged": merged, "landed": landed,
+               "held": held if held_by_model else None, "passed": (staged - held) if staged is not None else None, "merged": merged, "landed": landed, "target_total": target_total,
                "load_gap": (int(promised) - int(loaded)) if promised is not None and loaded is not None else None, "ok": None}
         row["ok"] = (row["load_gap"] == 0) if row["load_gap"] is not None else (r.get("status") == "ARCHIVED")
         out.append(row)

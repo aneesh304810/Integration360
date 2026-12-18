@@ -55,6 +55,7 @@ class Settings:
     target_user: str = ""
     target_password: str = ""
     target_schema: str = ""
+    target_writer: str = ""    # the user id the loads run as in the target (UPD_USER); counts only its rows when set
     tables: dict = field(default_factory=dict)
     airflow_url: str = ""
     airflow_user: str = ""
@@ -127,6 +128,7 @@ class Settings:
             staging_dsn=env("I360_STAGING_DSN") or env("I360_ORACLE_DSN"), staging_user=env("I360_STAGING_USER") or env("I360_ORACLE_USER"),
             staging_password=env("I360_STAGING_PASSWORD") or env("I360_ORACLE_PASSWORD"),
             target_dsn=env("I360_TARGET_DSN"), target_user=env("I360_TARGET_USER"), target_password=env("I360_TARGET_PASSWORD"), target_schema=env("I360_TARGET_SCHEMA"),
+            target_writer=env("I360_TARGET_WRITER"),
             tables={
                 "file_schema_config": env("I360_T_FILE_SCHEMA_CONFIG", "FILE_SCHEMA_CONFIG"),
                 "file_registry": env("I360_T_FILE_REGISTRY", "FILE_REGISTRY"),
