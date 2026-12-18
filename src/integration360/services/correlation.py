@@ -26,7 +26,7 @@ def correlate(p: Pipeline, business_date: str, *, runs: list[dict], tasks: list[
               registry: list[dict] | None = None, held: list[dict] | None = None, submissions: list[dict] | None = None,
               boxes: list[dict] | None = None, calls: list[dict] | None = None, dbt_runs: list[dict] | None = None,
               listener: list[dict] | None = None, system_events: list[dict] | None = None, gate: dict | None = None,
-              marts: list[dict] | None = None) -> dict:
+              marts: list[dict] | None = None, intermediate: list[dict] | None = None) -> dict:
     run = latest_run([r for r in runs if r.get("source") != "dbt"], p.dag_id, business_date)
     dbt = latest_run(dbt_runs if dbt_runs is not None else [r for r in runs if r.get("source") == "dbt"], p.dag_id, business_date)
     run_keys = {r["run_key"] for r in (run, dbt) if r}
@@ -39,7 +39,7 @@ def correlate(p: Pipeline, business_date: str, *, runs: list[dict], tasks: list[
     cl = [c for c in (calls or []) if p.channel == "api" and p.route and _route_match(p.route, str(c.get("route") or ""))]
     lst = [l for l in (listener or []) if p.channel == "event" and p.topic and str(l.get("topic") or "") == p.topic]
     return {"pipeline": p, "business_date": business_date, "run": run, "dbt_run": dbt, "tasks": my_tasks, "tests": my_tests,
-            "registry": reg, "marts": list(marts or []), "held": [h for h in (held or []) if str(h.get("model") or "").lower() in {s.lower() for s in p.staging}],
+            "registry": reg, "marts": list(marts or []), "intermediate": list(intermediate or []), "held": [h for h in (held or []) if str(h.get("model") or "").lower() in {s.lower() for s in p.staging}],
             "submissions": subs, "boxes": bx, "calls": cl, "listener": lst, "system_events": list(system_events or []), "gate": gate}
 
 

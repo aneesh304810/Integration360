@@ -37,7 +37,10 @@ class Sources:
         self.control = OracleControlReader(source)
         self.staging_source = staging or source
         self.hub = HubReader(source, s.oracle_schema, s.staging_schema, s.raw_schema, staging_source=self.staging_source)
-        self.target = TargetReader(target, s.target_schema, str((s.rules.get("target") or {}).get("date_column") or "BUSINESS_DATE"))
+        date_col = str((s.rules.get("target") or {}).get("date_column") or "BUSINESS_DATE")
+        self.target = TargetReader(target, s.target_schema, date_col)
+        # stage 2's INT_* tables: incremental merge per business date, no DQ columns; counted over the staging connection
+        self.intermediate = TargetReader(self.staging_source, s.staging_schema, date_col, setting="I360_STAGING_DSN")
         self.loaders = LoaderStatusReader(source)
         self.events = EventReader(source)
         self.gateway = gateway or GatewayReader(source, s.gateway_url, s.gateway_token)

@@ -107,3 +107,24 @@ def test_admin_lists_the_four_oracle_connections_and_marts_count_as_landed():
     row = reconcile(ctx)[0]
     assert row["passed"] == 97 and row["landed"] == 97 and row["ok"] is True
     assert reconcile({"pipeline": p, "registry": ctx["registry"], "held": [], "marts": []})[0]["landed"] is None
+
+
+def test_intermediate_tables_are_counted_over_the_staging_connection_as_merged():
+    """Stage 2 holds INT_* tables with a BUSINESS_DATE and no DQ columns: one count per table and date, on the staging connection."""
+    reset_settings()
+    ctl = Recording()
+    stg = Recording({"COUNT(*) AS cnt": [{"cnt": 337379}]})
+    src = Sources(ctl, settings(), staging=stg)
+    out = src.intermediate.counts(["int_taxlot"], "2026-11-03")
+    assert out == [{"table": "INT_TAXLOT", "rows": 337379}]
+    assert stg.sql and not ctl.sql and "INT_TAXLOT" in stg.sql[0][0] and "DQ_STATUS_CD" not in stg.sql[0][0]
+    from integration360.engine.reconciler import reconcile
+    from integration360.config import Pipeline
+    p = Pipeline(id="file-taxlot", dag_id="d", name="n", channel="file", interfaces=("TAXLOTS",), staging=("stg_taxlot",), intermediate=("int_taxlot",), marts=("TAXLOT",))
+    row = reconcile({"pipeline": p, "registry": [{"file_name": "TAXLOTS", "status": "ARCHIVED", "trailer_row_count": 340000, "raw_row_count": 340000}],
+                     "held": [{"model": "stg_taxlot", "total_rows": 340000, "held_rows": 2621}], "intermediate": out, "marts": [{"table": "TAXLOT", "rows": 337379}]})[0]
+    assert (row["passed"], row["merged"], row["landed"]) == (337379, 337379, 337379)
+    # pipelines.yml carries the stage 2 tables for positions, tax lots, accounts and reference data
+    by_id = {p.id: p for p in settings().pipelines}
+    assert by_id["file-pos"].intermediate == ("int_position",) and by_id["file-taxlot"].intermediate == ("int_taxlot",)
+    assert "int_account" in by_id["file-acct"].intermediate and "int_asset" in by_id["file-ref"].intermediate

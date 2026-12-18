@@ -1,5 +1,6 @@
-"""ADP target_reader: the target layer (the marts) on its own connection, read-only. One number per table and
-business date: how many rows landed. Never a row value. No SQL joins it to staging or RAW; the reconciler lines
+"""ADP target_reader: a per-date row counter for a layer of tables, read-only. Used twice: for the target layer
+(the marts, own connection: rows landed) and for stage 2's INT_* tables (the staging connection: rows merged).
+One number per table and business date, never a row value. No SQL joins it to anything; the reconciler lines
 the counts up in memory."""
 from __future__ import annotations
 
@@ -7,8 +8,9 @@ from .oracle import Source, ident
 
 
 class TargetReader:
-    def __init__(self, source: Source | None, schema: str = "", date_column: str = "BUSINESS_DATE"):
+    def __init__(self, source: Source | None, schema: str = "", date_column: str = "BUSINESS_DATE", setting: str = "I360_TARGET_DSN"):
         self.src = source
+        self.setting = setting
         self.schema = ident(schema) + "." if schema else ""
         self.date_column = ident(date_column or "BUSINESS_DATE")
 
@@ -19,7 +21,7 @@ class TargetReader:
     @property
     def reason(self) -> str:
         if self.src is None:
-            return "I360_TARGET_DSN not set: mart counts off"
+            return f"{self.setting} not set: counts off"
         return self.src.reason
 
     def _name(self, table: str) -> str:

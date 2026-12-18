@@ -27,6 +27,7 @@ class Pipeline:
     domain: str = "Non-accounting"
     interfaces: tuple[str, ...] = ()  # FILE_SCHEMA_CONFIG.FILE_NAME values expected (file channel)
     staging: tuple[str, ...] = ()     # dbt staging models carrying DQ_STATUS_CD (the staging connection)
+    intermediate: tuple[str, ...] = ()  # stage 2 INT_* tables (incremental merge, BUSINESS_DATE, no DQ columns) counted per date over the staging connection
     marts: tuple[str, ...] = ()       # target tables counted per business date (the target connection), e.g. OWNER.TABLE
     topic: str = ""                   # event channel
     route: str = ""                   # api channel
@@ -213,7 +214,7 @@ def load_pipelines(path: str, accounting_domains: set | None = None) -> list[Pip
             id=str(row["id"]), dag_id=str(row.get("dag_id") or row["id"]), name=str(row.get("name") or row["id"]),
             channel=str(row.get("channel") or "file"), domain=str(row.get("domain") or "Non-accounting"),
             interfaces=tuple(str(x) for x in (row.get("interfaces") or [])), staging=tuple(str(x) for x in (row.get("staging") or [])),
-            marts=tuple(str(x) for x in (row.get("marts") or [])),
+            intermediate=tuple(str(x) for x in (row.get("intermediate") or [])), marts=tuple(str(x) for x in (row.get("marts") or [])),
             topic=str(row.get("topic") or ""), route=str(row.get("route") or ""), loader=str(row.get("loader") or ""), sla=str(row.get("sla") or ""),
             accounting=str(row.get("domain") or "Non-accounting").lower() in (accounting_domains or {"accounting"}),
         ))

@@ -5,6 +5,8 @@
 # own identifiers: no host, schema owner or credential ever belongs in this file.
 # dag_id must be the DAG id as deployed from swp_dags; several pipelines may share one DAG
 # (one ingestion DAG with mapped tasks per file), and each is judged on its own interfaces.
+# intermediate: stage 2's INT_* tables (incremental merge, one BUSINESS_DATE per row, no DQ columns) counted
+# per business date over the staging connection as `merged`; prefixed with I360_STAGING_SCHEMA, or OWNER.TABLE.
 # marts: the target tables (stage 3) counted per business date over the target connection, written
 # TABLE (prefixed with I360_TARGET_SCHEMA) or OWNER.TABLE; empty = no mart count for that pipeline.
 timezone: America/New_York
@@ -16,6 +18,7 @@ pipelines:
     domain: Accounting
     interfaces: [EOD_POSITIONS, EODPOSVALAGGR]
     staging: [stg_eod_positions]
+    intermediate: [int_position]
     marts: [POSITION]      # the holding mart the positions land in; prefixed with I360_TARGET_SCHEMA, or write OWNER.TABLE
     sla: "06:30"
   - id: file-cash
@@ -41,6 +44,7 @@ pipelines:
     domain: Non-accounting
     interfaces: [ACCOUNTS, ACCOUNTOPTIONALFIELDS, CLIENTS, CLIENTACCOUNTLINK, CONTACTDETAILS, RELATIONSHIPS]
     staging: [stg_account, stg_account_optional_field, stg_portfolio]
+    intermediate: [int_account, int_account_optional_field, int_client, int_client_account_linkage, int_address_contact_details, int_email_contact_details]
     sla: "06:00"
   - id: file-ca
     dag_id: swp_corporate_actions
@@ -57,6 +61,7 @@ pipelines:
     domain: Accounting
     interfaces: [TAXLOTS]
     staging: [stg_taxlot]
+    intermediate: [int_taxlot]
     marts: [TAXLOT]        # the lot-level holding mart; rename to the dbt relation name if it differs
     sla: "06:45"
   - id: file-txn
@@ -74,6 +79,7 @@ pipelines:
     domain: Non-accounting
     interfaces: [REFERENCE, ASSETS, ASSETINVCLAS, ASSETOPTFIELDS, INTERESTRATETYPES]
     staging: [stg_reference, stg_asset, stg_interest_rate]
+    intermediate: [int_asset, int_asset_investment_class]
     sla: "06:00"
   - id: file-model
     dag_id: swp_models_processing

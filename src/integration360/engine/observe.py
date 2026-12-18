@@ -104,13 +104,17 @@ def observe(src: Sources, dates: list[str], s: Settings | None = None, now: date
                     h = src.hub.held(m, bd)
                     if h and h.get("held_rows"):
                         held.append(h)
-        marts = {}
+        marts, inter = {}, {}
         if src.target.available:
             for p in s.pipelines:
                 if p.marts:
                     marts[p.id] = src.target.counts(p.marts, bd)
+        if src.intermediate.available:
+            for p in s.pipelines:
+                if p.intermediate:
+                    inter[p.id] = src.intermediate.counts(p.intermediate, bd)
         contexts = [correlate(p, bd, runs=runs, tasks=tasks, tests=tests, registry=registry, held=held, submissions=subs, boxes=boxes, calls=calls,
-                              listener=listener, system_events=sys_events, gate=gate, marts=marts.get(p.id)) for p in s.pipelines]
+                              listener=listener, system_events=sys_events, gate=gate, marts=marts.get(p.id), intermediate=inter.get(p.id)) for p in s.pipelines]
         all_gates[bd] = gate
         verdicts = [compute(s, ctx, configs, now) for ctx in contexts]
         for v in verdicts:

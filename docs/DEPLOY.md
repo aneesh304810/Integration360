@@ -21,8 +21,8 @@ count. Nothing else.
 ## Four connections
 
 The store (`I360_STORE_URL`), the control database (`I360_ORACLE_*`: FILE_SCHEMA_CONFIG, FILE_REGISTRY,
-DATE_CONTROL, the RAW tables), the staging database (`I360_STAGING_*`, the STG_* models; empty = the control
-connection) and the target database (`I360_TARGET_*`, the marts counted per date; empty = off) are four
+DATE_CONTROL, the RAW tables), the stage 2 database (`I360_STAGING_*`: the STG_* views for held rows and the INT_* tables for rows
+merged per date; empty = the control connection) and the target database (`I360_TARGET_*`, the marts counted per date; empty = off) are four
 separate connections. No SQL joins across them; where staging and RAW are on different databases the bad-rows
 join happens in memory. `docs/RUNBOOK.md` Part 3 has the table.
 

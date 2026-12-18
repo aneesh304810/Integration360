@@ -28,11 +28,11 @@ CONNECTORS = [
                 {"env": "I360_ORACLE_PASSWORD", "label": "Password", "secret": True, "placeholder": ""},
                 {"env": "I360_ORACLE_SCHEMA", "label": "Control schema owner (optional)", "secret": False, "placeholder": "owner of FILE_SCHEMA_CONFIG, FILE_REGISTRY and the channel tables; empty = the user's own"},
                 {"env": "I360_RAW_SCHEMA", "label": "RAW schema owner (optional)", "secret": False, "placeholder": "owner of the RAW_* tables; empty = the control schema"}]},
-    {"key": "staging", "title": "Staging connection (Oracle, read-only): the STG_* models", "why": "held rows and why (DQ_STATUS_CD, DQ_FAIL_REASON_CDS); its own database when stage 2 is not on the control one",
+    {"key": "staging", "title": "Stage 2 connection (Oracle, read-only): the STG_* views and INT_* tables", "why": "held rows and why from the STG_* views (DQ_STATUS_CD, DQ_FAIL_REASON_CDS); rows merged per business date from the INT_* tables; its own database when stage 2 is not on the control one",
      "fields": [{"env": "I360_STAGING_DSN", "label": "DSN", "secret": False, "placeholder": "<host>:<port>/<service>; empty = the control connection"},
                 {"env": "I360_STAGING_USER", "label": "User id", "secret": False, "placeholder": "a read-only user; empty = the control user"},
                 {"env": "I360_STAGING_PASSWORD", "label": "Password", "secret": True, "placeholder": ""},
-                {"env": "I360_STAGING_SCHEMA", "label": "Staging schema owner (optional)", "secret": False, "placeholder": "the dbt target owner of the STG_* models; empty = the control schema"}]},
+                {"env": "I360_STAGING_SCHEMA", "label": "Stage 2 schema owner (optional)", "secret": False, "placeholder": "the dbt target owner of the STG_* views and INT_* tables; empty = the control schema"}]},
     {"key": "target", "title": "Target connection (Oracle, read-only): the marts", "why": "rows landed per mart table and business date (stage 3); empty = mart counts off",
      "fields": [{"env": "I360_TARGET_DSN", "label": "DSN", "secret": False, "placeholder": "<host>:<port>/<service>"},
                 {"env": "I360_TARGET_USER", "label": "User id", "secret": False, "placeholder": "a read-only user"},
@@ -209,6 +209,11 @@ def check(key: str, transport: httpx.BaseTransport | None = None) -> dict:
                     from .adapters.hub_reader import HubReader
                     h = HubReader(src, s.oracle_schema, s.staging_schema, s.raw_schema, staging_source=src).held(models[0], date.today().isoformat())
                     probe = f"; {models[0]} readable" if h and h.get("total_rows") is not None else f"; {models[0]} not readable ({src.reason or 'no rows came back'})"
+                ints = [m for p in s.pipelines for m in p.intermediate]
+                if ints:
+                    from .adapters import TargetReader
+                    c = TargetReader(src, s.staging_schema, setting="I360_STAGING_DSN").counts(ints[:1], date.today().isoformat())
+                    probe += f"; {ints[0]} readable" if c and c[0].get("rows") is not None else f"; {ints[0]} not readable ({src.reason or 'no rows came back'})"
             else:
                 marts = [m for p in s.pipelines for m in p.marts]
                 if marts:

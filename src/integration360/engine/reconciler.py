@@ -1,7 +1,9 @@
 """ENG-3 cross_channel_reconciler: promised against loaded against passed, per
 interface and date. Promised is the trailer count the loader recorded, loaded is
-RAW_ROW_COUNT, passed is the staging rows that are not held, landed is what the
-target marts hold for the date (the target connection). A gap anywhere is a
+RAW_ROW_COUNT, passed is the staging rows that are not held, merged is what stage 2's
+INT_* tables hold for the date (the staging connection; a merge carries the passed rows
+forward, so merged below passed is rows the merge dropped), landed is what the target
+marts hold for the date (the target connection). A gap anywhere is a
 number on the page, not a surprise. The outbound side: rows sent against rows
 accepted and rejected as the provider reported them."""
 from __future__ import annotations
@@ -13,12 +15,14 @@ def reconcile(ctx: dict) -> list[dict]:
     held_by_model = {str(h.get("model") or "").lower(): h for h in ctx.get("held") or []}
     mart_counts = [m.get("rows") for m in ctx.get("marts") or [] if m.get("rows") is not None]
     landed = sum(int(x) for x in mart_counts) if mart_counts else None
+    int_counts = [m.get("rows") for m in ctx.get("intermediate") or [] if m.get("rows") is not None]
+    merged = sum(int(x) for x in int_counts) if int_counts else None
     for r in ctx.get("registry") or []:
         promised, loaded = r.get("trailer_row_count"), r.get("raw_row_count")
         held = sum(int(h.get("held_rows") or 0) for h in held_by_model.values())
         staged = sum(int(h.get("total_rows") or 0) for h in held_by_model.values()) or None
         row = {"interface": r.get("file_name"), "status": r.get("status"), "promised": promised, "loaded": loaded, "staged": staged,
-               "held": held if held_by_model else None, "passed": (staged - held) if staged is not None else None, "landed": landed,
+               "held": held if held_by_model else None, "passed": (staged - held) if staged is not None else None, "merged": merged, "landed": landed,
                "load_gap": (int(promised) - int(loaded)) if promised is not None and loaded is not None else None, "ok": None}
         row["ok"] = (row["load_gap"] == 0) if row["load_gap"] is not None else (r.get("status") == "ARCHIVED")
         out.append(row)
