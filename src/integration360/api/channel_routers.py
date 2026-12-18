@@ -126,7 +126,9 @@ def recon(request: Request, date: str | None = None, dag_id: str | None = None):
     for p in s.pipelines:
         if dag_id and p.dag_id != dag_id:
             continue
-        ctx = correlate(p, bd, runs=runs, tasks=tasks, tests=tests, registry=registry, held=held, submissions=subs)
+        inter = src.intermediate.counts(p.intermediate, bd) if p.intermediate and src.intermediate.available else None
+        marts = src.target.counts(p.marts, bd) if p.marts and src.target.available else None
+        ctx = correlate(p, bd, runs=runs, tasks=tasks, tests=tests, registry=registry, held=held, submissions=subs, intermediate=inter, marts=marts)
         for r in reconcile(ctx):
             out.append({"pipeline_id": p.id, "dag_id": p.dag_id, **r})
     return {"business_date": bd, "rows": out, "gaps": [r for r in out if r.get("ok") is False]}

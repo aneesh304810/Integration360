@@ -73,7 +73,10 @@ class OracleSource:
                     self._reason = ""
                     return out
         except Exception as e:  # noqa: BLE001
-            self._reason = type(e).__name__
+            # the error code says what went wrong (ORA-12154: cannot resolve the connect identifier; ORA-01017: bad credentials;
+            # DPY-6005: cannot connect); the message text, which may carry a host, stays out
+            m = re.search(r"\b(ORA|DPY|DPI)-\d{4,5}\b", str(e))
+            self._reason = f"{type(e).__name__} {m.group(0)}" if m else type(e).__name__
             return []
 
 

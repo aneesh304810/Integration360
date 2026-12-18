@@ -105,13 +105,26 @@ integration360 pull --since-minutes 60 # Airflow runs and dbt artifacts from the
 integration360 sources                 # which sources answered
 ```
 
-### 1.8 Point the CP 360 console at it
+### 1.8 The board, and the CP 360 console
 
-In the CP 360 repository (`cp360-base-final`) the console reads the service's
-`/integration360` routes. Run the service on 8080 and start the CP 360 UI with its
-API base pointing at `http://localhost:8080`. The Integration 360 Run console and
-its Lineage tab then show live rows.
+The service's own board is at `http://localhost:8080/`: the CP 360 console's layout
+drawn from this service's API. Period tiles (pipelines, runs, failed runs, dates
+still open, bad records, red to green), needs attention, the day's board by
+channel, the month grid, search; a page per pipeline with its last 20 dates, run
+duration, bad records, history, reconciliation and what it is expected to deliver;
+a page per run with the three answers, what happened, the date's exceptions and
+notes.
 
+To show the same live rows inside CP 360's Integration 360 Run console, start the
+CP 360 UI (`cp360-base-final/ui`) with its Integration 360 base pointed at this
+service. Its dev server proxies `/i360` to port 8080:
+
+```powershell
+$env:VITE_I360_API_BASE = "/i360"; npm run dev      # macOS/Linux: VITE_I360_API_BASE=/i360 npm run dev
+```
+
+The console's LIVE chip then counts the pipelines that have reported, and the
+Lineage tab shows the live column graph.
 ## Part 2. Push the change to OpenShift
 
 ### 2.1 Decide the branch

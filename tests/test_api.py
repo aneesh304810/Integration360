@@ -89,3 +89,36 @@ def test_notes_views_alerts_observe(client, observed):
 def test_root_page_renders(client, observed):
     r = client.get("/", params={"date": BD})
     assert r.status_code == 200 and "Cash balances" in r.text and "TRAILER_COUNT_MISMATCH" in r.text and "hunter2" not in r.text
+
+
+def test_board_bootstraps_the_estate_and_serves_its_script(client, observed):
+    r = client.get("/", params={"date": BD})
+    assert r.status_code == 200 and 'id=boot type="application/json"' in r.text and '/static/console.js' in r.text
+    import json
+    boot = json.loads(r.text.split('<script id=boot type="application/json">')[1].split("</script>")[0].replace("<\\/", "</"))
+    assert boot["business_date"] == BD and any(p["name"] == "Cash balances" for p in boot["pipelines"])
+    acct = [p for p in boot["pipelines"] if p["pipeline_id"] == "file-acct"][0]
+    assert "ACCOUNTS" in acct["interfaces"] and "stg_account" in acct["staging"] and "int_account" in acct["intermediate"]
+    js = client.get("/static/console.js"); css = client.get("/static/console.css")
+    assert js.status_code == 200 and "renderDash" in js.text and css.status_code == 200 and "--navy" in css.text
+
+
+def test_oracle_reason_names_the_code_not_the_message():
+    from integration360.adapters.oracle import OracleSource
+    class Boom(Exception):
+        pass
+    src = OracleSource("db-host:1521/svc", "u", "p")
+    import integration360.adapters.oracle as mod
+    class FakeDriver:
+        @staticmethod
+        def connect(**kw):
+            raise Boom("ORA-12154: TNS:could not resolve the connect identifier specified at db-host.example.com")
+    import sys
+    sys.modules["oracledb"], saved = FakeDriver, sys.modules.get("oracledb")
+    try:
+        assert src.query("SELECT 1 FROM dual") == [] and src.reason == "Boom ORA-12154"
+    finally:
+        if saved is not None:
+            sys.modules["oracledb"] = saved
+        else:
+            del sys.modules["oracledb"]

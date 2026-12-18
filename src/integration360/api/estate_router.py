@@ -23,6 +23,8 @@ def estate(request: Request, date: str | None = None):
     for p in s.pipelines:
         v = by.get(p.dag_id)
         rows.append({"pipeline_id": p.id, "dag_id": p.dag_id, "name": p.name, "channel": p.channel, "domain": p.domain, "sla": p.sla,
+                     "interfaces": list(p.interfaces), "staging": list(p.staging), "intermediate": list(p.intermediate), "marts": list(p.marts),
+                     "topic": p.topic, "route": p.route, "loader": p.loader,
                      **({k: v.get(k) for k in ("completeness", "timeliness", "correctness", "status", "closed", "reason", "failed_task", "error_code", "held_rows", "failing_checks", "warnings", "computed_at")} if v
                         else {"completeness": "unknown", "timeliness": "unknown", "correctness": "unknown", "status": "none", "closed": "n/a", "reason": "not observed yet"})})
     cells = {}

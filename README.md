@@ -19,8 +19,12 @@ sources in SQL:
 | CP API gateway | its call log table, or its admin endpoint | calls per route, decisions, HTTP status, latency |
 | Schema registry | a table or `config/schema_registry.yml` | interface contracts, so RAW drift is reported, not discovered in production |
 
-What comes out: an estate board (channel by question), the per-pipeline run and
-finding pages the CP 360 Run console reads, the exceptions of a date in three
+What comes out: the board at `/` (the CP 360 console's layout, drawn from this
+service's own API: period tiles, needs attention, the day's board, the month grid,
+search, and a pipeline page with its last 20 dates, run duration, bad records,
+history, reconciliation and the run's exceptions and notes), the per-pipeline run and
+finding pages the CP 360 Run console reads,
+(`docs/board.png` shows the board on a synthetic estate), the exceptions of a date in three
 classes (reject the file, hold the row, raise the exception), the
 promised-against-loaded reconciliation, the gaps nobody reports (a file never
 seen, a landing file no configuration claims, a listener partition stalled, a
