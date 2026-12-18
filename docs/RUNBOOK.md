@@ -192,7 +192,7 @@ Fill every `<placeholder>`:
 | ConfigMap | `I360_TARGET_DSN`, `I360_TARGET_SCHEMA` | the target database and mart owner; remove to turn mart counts off |
 | Secret | `I360_STAGING_USER`, `I360_STAGING_PASSWORD`, `I360_TARGET_USER`, `I360_TARGET_PASSWORD` | the read-only users on those databases |
 | ConfigMap | `AIRFLOW_API_URL` | the in-cluster webserver service, or remove the key |
-| ConfigMap | `I360_STORE_URL` | keep SQLite for RD, or the hub database URL (see 2.6) |
+| ConfigMap | `I360_STORE_URL` | keep SQLite for RD, or CP 360's database URL, or omit it and set `CP_CATALOG_DB_DSN` as CP 360 does (see 2.6) |
 | Deployment | `image` | the tag you pushed, or the imagestream from option C |
 | Deployment | `<dbt-artifacts-pvc>`, `<landing-pvc>` | the existing claims, or delete those two volumes and mounts |
 | everything | `<namespace>` | the project |
@@ -230,7 +230,7 @@ oc logs deployment/integration360 --tail=100
 `observe` runs one cycle and returns the verdicts and gaps it produced. The board
 is at `https://$HOST/`, the admin page at `https://$HOST/integration360/admin`.
 
-### 2.6 Move the store to the hub database (before a second replica)
+### 2.6 Move the store to CP 360's database (before a second replica)
 
 ```bash
 integration360 ddl --dialect oracle > /tmp/i360_store.sql   # review with the DBA
@@ -274,7 +274,7 @@ the settings already keep them apart.
 
 | Connection | What is there | Settings | Access |
 |---|---|---|---|
-| 1. Store: the Integration 360 hub database | the service's own tables `i360_*`, `int360_*`; where you run the store DDL | `I360_STORE_URL` (user, password, host and service inside the URL) | owns and writes |
+| 1. Store: CP 360's database | the service's own tables `i360_*`, `int360_*`; the four CP 360 already created are reused, missing columns added on first start | `I360_STORE_URL`, or nothing next to CP 360's `CP_CATALOG_DB_DSN`, which the service then uses | owns and writes |
 | 2. Control: stage 1 | `FILE_SCHEMA_CONFIG`, `FILE_REGISTRY`, `DATE_CONTROL`, the channel tables, the `RAW_*` tables | `I360_ORACLE_DSN`, `I360_ORACLE_USER`, `I360_ORACLE_PASSWORD`; owners `I360_ORACLE_SCHEMA`, `I360_RAW_SCHEMA` | SELECT only |
 | 3. Stage 2 | the `STG_*` views with `DQ_STATUS_CD` and `DQ_FAIL_REASON_CDS` (held rows), and the `INT_*` tables: incremental merge, one `BUSINESS_DATE` per row, no DQ columns (rows merged) | `I360_STAGING_DSN`, `I360_STAGING_USER`, `I360_STAGING_PASSWORD`; owner `I360_STAGING_SCHEMA`; the `INT_*` tables per pipeline in `pipelines.yml` under `intermediate:`; empty = the control connection | SELECT only |
 | 4. Target: stage 3 | current-state tables and views keyed by `UPD_DATE` and `UPD_USER`, with no business date; `landed` is the rows updated on or after the business date, by the loading user when `I360_TARGET_WRITER` is set, with the table's total beside | `I360_TARGET_DSN`, `I360_TARGET_USER`, `I360_TARGET_PASSWORD`; owner `I360_TARGET_SCHEMA`; the loading user id `I360_TARGET_WRITER`; the tables per pipeline in `pipelines.yml` under `marts:`; empty = mart counts off | SELECT only |
@@ -300,14 +300,14 @@ The schemas behind those connections:
 
 | Schema | Owner | What is in it | How the service connects | Access |
 |---|---|---|---|---|
-| Integration 360 hub schema | the store owner | the service's own tables: `i360_*`, `int360_*` | `I360_STORE_URL` | owns and writes |
+| CP 360's schema (the store) | the CP 360 application user | the service's own tables: `i360_*`, `int360_*`, beside CP 360's | `I360_STORE_URL`, or `CP_CATALOG_DB_DSN` | owns and writes |
 | the loader's control schema | the hub's control-schema owner | `FILE_SCHEMA_CONFIG`, `FILE_REGISTRY`, `MICRO_BATCH`, `EVENT_OFFSET`, `SYSTEM_EVENT`, `SUBMISSION`, `SUBMISSION_STATUS`, `GATEWAY_LOG`, `SCHEMA_REGISTRY`, `DATE_CONTROL`, the `RAW_*` tables | `I360_ORACLE_DSN` + `I360_ORACLE_USER`, with `I360_ORACLE_SCHEMA` as the owner prefix | SELECT only |
 | the stage 2 schema | the dbt target owner | the `STG_*` views (DQ status per row) and the `INT_*` tables (merged rows per `BUSINESS_DATE`) | the staging connection, with `I360_STAGING_SCHEMA` as the owner prefix | SELECT only |
 | the RAW schema | the loader's owner, often the control schema itself | the `RAW_*` tables the bad-rows sample joins to | the control connection, with `I360_RAW_SCHEMA` as the owner prefix | SELECT only |
 | the mart schema | the target owner | the mart tables listed under `marts:` | the target connection, with `I360_TARGET_SCHEMA` as the owner prefix for names without one | SELECT only |
 
 The store URL and the reader DSN are independent settings, so the Integration 360
-hub schema may sit in the same Oracle instance as the control schema or in a
+store (CP 360's database) may sit in the same Oracle instance as the control schema or in a
 different one. Nothing in the service joins across them: every join happens in
 memory.
 
@@ -315,7 +315,7 @@ Three pieces of SQL, three different logins:
 
 | SQL | Run as | Run where | When |
 |---|---|---|---|
-| the output of `integration360 ddl --dialect oracle` | the store owner | the Integration 360 hub schema | before first start, if the DBA wants to review it; otherwise skip it, the service creates its tables on first start |
+| the output of `integration360 ddl --dialect oracle` | the CP 360 application user | CP 360's schema | before first start, if the DBA wants to review it; otherwise skip it, the service creates the tables it lacks on first start and adds missing columns to the four CP 360 already has |
 | `sql/i360_store_schema.sql` | a DBA with grant rights | the instance(s) holding the three schemas | once, before the service users can connect |
 | `sql/i360_expected_sources.sql` | the control-schema owner | the loader's control schema | only if the hub does not yet have the event, outbound and API channel tables; each CREATE is guarded, so it is harmless where a table exists |
 
@@ -336,7 +336,7 @@ the service creates the same tables when the store owner has `CREATE TABLE`.
 
 | Placeholder | Meaning |
 |---|---|
-| `<i360_store_owner>` | the Integration 360 hub schema's owner |
+| `<i360_store_owner>` | the store owner: CP 360's application user when the store is CP 360's database |
 | `<i360_reader>` | the read-only user the service uses for the control and staging schemas |
 | `<control_owner>` | the owner of `FILE_SCHEMA_CONFIG`, `FILE_REGISTRY` and the channel tables |
 | `<staging_owner>` | the dbt target owner of the `STG_*` models |
@@ -360,7 +360,7 @@ do not create a duplicate: set the matching `I360_T_*` variable instead.
 
 | Setting | Points at |
 |---|---|
-| `I360_STORE_URL` | the Integration 360 hub schema, as the store owner |
+| `I360_STORE_URL` | the store; empty next to `CP_CATALOG_DB_DSN` means CP 360's database. Explicit form: `oracle+oracledb://<store_owner>:<password>@<host>:<port>/?service_name=<service>` |
 | `I360_ORACLE_DSN`, `I360_ORACLE_USER`, `I360_ORACLE_PASSWORD` | the instance holding the control schema, as the reader |
 | `I360_ORACLE_SCHEMA` | the control-schema owner, the prefix on every control-table name |
 | `I360_STAGING_DSN`, `I360_STAGING_USER`, `I360_STAGING_PASSWORD` | the database holding the `STG_*` models, when it is not the control one |
@@ -404,7 +404,7 @@ reader as connected.
 - [ ] `POST /integration360/observe` returns verdicts for today
 - [ ] One of the three ways in wired; the forwarder's second output first when it can be
 - [ ] CP 360 console's API base pointed at the route; Run console and Lineage tab show live rows
-- [ ] Before a second replica: store moved to the hub schema
+- [ ] Before a second replica: store moved to CP 360's database
 
 ## What must not happen
 

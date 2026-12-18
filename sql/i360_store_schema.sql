@@ -1,4 +1,6 @@
--- Integration 360's store in the Integration 360 hub database. The service keeps what it
+-- Integration 360's store: CP 360's database (Integration 360 is part of CP 360; the CP 360
+-- application user is the store owner and the i360_* tables CP 360 created are reused), or a
+-- schema of its own when the store is kept apart. The service keeps what it
 -- derives there: runs, tasks, tests, events, verdicts, rollups, alerts, notes, lineage.
 -- The tables are the service's own (SQLAlchemy); either let the service create them on
 -- first start, or review the DDL first with `integration360 ddl --dialect oracle` and run it

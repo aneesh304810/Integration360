@@ -44,7 +44,30 @@ def engine() -> Engine:
             kw["connect_args"] = {"check_same_thread": False}
         _engine = create_engine(url, **kw)
         metadata.create_all(_engine)
+        ensure_columns(_engine)
     return _engine
+
+
+def ensure_columns(e: Engine) -> list[str]:
+    """CP 360 created i360_run, i360_task, i360_test and i360_note before this service existed, with the same columns;
+    where a table is already there, any column this schema has and the table lacks is added. Nothing is dropped or
+    retyped. Returns the columns added, as table.column."""
+    from sqlalchemy import inspect
+    insp = inspect(e)
+    added = []
+    existing = set(insp.get_table_names())
+    with e.begin() as c:
+        for t in metadata.sorted_tables:
+            if t.name not in existing:
+                continue
+            have = {col["name"].lower() for col in insp.get_columns(t.name)}
+            for col in t.columns:
+                if col.name.lower() in have:
+                    continue
+                ctype = col.type.compile(dialect=e.dialect)
+                c.execute(text(f"ALTER TABLE {t.name} ADD {col.name} {ctype}" if e.dialect.name == "oracle" else f"ALTER TABLE {t.name} ADD COLUMN {col.name} {ctype}"))
+                added.append(f"{t.name}.{col.name}")
+    return added
 
 
 def reset_engine(url: str | None = None) -> None:

@@ -35,6 +35,22 @@ def oracle_connection(dsn: str, user: str = "", password: str = "") -> tuple[str
     return easy, user or unquote(u.username or ""), password or unquote(u.password or "")
 
 
+def cp360_store_url() -> str:
+    """CP 360's own database setting, CP_CATALOG_DB_DSN as user/password@host:port/service, as the store URL. Integration 360
+    is part of CP 360, so with no I360_STORE_URL of its own the service keeps its tables in CP 360's database."""
+    dsn = (os.environ.get("CP_CATALOG_DB_DSN") or "").strip()
+    if not dsn:
+        return ""
+    if "://" in dsn:
+        return dsn
+    from urllib.parse import quote
+    cred, _, host = dsn.rpartition("@")
+    user, _, pw = cred.partition("/")
+    hostport, _, service = host.partition("/")
+    url = f"oracle+oracledb://{quote(user, safe='')}:{quote(pw, safe='')}@{hostport}/"
+    return url + (f"?service_name={service}" if service else "")
+
+
 def env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
 
@@ -144,7 +160,7 @@ class Settings:
         s_dsn, s_user, s_pw = oracle_connection(env("I360_STAGING_DSN"), env("I360_STAGING_USER"), env("I360_STAGING_PASSWORD"))
         t_dsn, t_user, t_pw = oracle_connection(env("I360_TARGET_DSN"), env("I360_TARGET_USER"), env("I360_TARGET_PASSWORD"))
         s = cls(
-            store_url=env("I360_STORE_URL", "sqlite:///./integration360.db"),
+            store_url=env("I360_STORE_URL") or cp360_store_url() or "sqlite:///./integration360.db",
             oracle_dsn=c_dsn, oracle_user=c_user, oracle_password=c_pw,
             oracle_schema=env("I360_ORACLE_SCHEMA"),
             staging_schema=env("I360_STAGING_SCHEMA") or env("I360_ORACLE_SCHEMA"),

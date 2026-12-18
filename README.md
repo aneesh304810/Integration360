@@ -88,7 +88,7 @@ tasks, tests and verdicts are derived from it and the replay endpoint rebuilds
 them from it. Raw log text is never stored: the listener keeps the allowlisted
 fields and one redacted detail line, which is why the store holds no client
 data and Splunk stays the place for forensic search. In production the store
-is the Integration 360 hub database on Oracle: `integration360 ddl` prints the
+is CP 360's database (Integration 360 is part of CP 360; next to `CP_CATALOG_DB_DSN` no store setting is needed, and the `i360_*` tables CP 360 created are reused): `integration360 ddl` prints the
 tables for the DBA to review, `init-store` creates them, and
 `sql/i360_store_schema.sql` carries the grants. Retention is in `rules.yml`
 (events 90 days, derived rows 13 months, notes forever) and the purge runs

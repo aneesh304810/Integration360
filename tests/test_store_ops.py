@@ -109,3 +109,31 @@ def test_store_check_names_the_driver_problem_instead_of_crashing(monkeypatch, t
     reset_settings()
     assert check("store")["ok"] is True
     reset_settings()
+
+
+def test_store_defaults_to_cp360s_database_and_reuses_its_tables(monkeypatch, tmp_path):
+    """Integration 360 is part of CP 360: beside CP_CATALOG_DB_DSN the store is that database, and the i360_* tables CP 360
+    created (same columns, one fewer on notes) are reused with the missing column added."""
+    from integration360.config import Settings, cp360_store_url, reset_settings
+    monkeypatch.delenv("I360_STORE_URL", raising=False)
+    monkeypatch.setenv("CP_CATALOG_DB_DSN", "cp_app/s3cr%t@db-host:1521/svc1")
+    assert cp360_store_url() == "oracle+oracledb://cp_app:s3cr%25t@db-host:1521/?service_name=svc1"
+    assert Settings.from_env().store_url == cp360_store_url()
+    monkeypatch.setenv("I360_STORE_URL", "sqlite:///x.db")
+    assert Settings.from_env().store_url == "sqlite:///x.db"          # an explicit store wins
+    monkeypatch.delenv("CP_CATALOG_DB_DSN"); monkeypatch.delenv("I360_STORE_URL")
+    assert Settings.from_env().store_url.startswith("sqlite:///")
+    # a database where CP 360 already made i360_note without business_date
+    from sqlalchemy import create_engine, inspect, text
+    url = f"sqlite:///{tmp_path}/cp360.db"
+    e = create_engine(url)
+    with e.begin() as c:
+        c.execute(text("CREATE TABLE i360_note (note_id VARCHAR(40) PRIMARY KEY, dag_id VARCHAR(200) NOT NULL, finding_key VARCHAR(400), root_cause VARCHAR(2000), action VARCHAR(2000), author VARCHAR(100), created_at TIMESTAMP)"))
+    from integration360.store import db, repo
+    db.reset_engine(url)
+    cols = {c["name"] for c in inspect(db.engine()).get_columns("i360_note")}
+    assert "business_date" in cols and "root_cause" in cols
+    nid = repo.add_note("swp_cash_processing", "trailer short", "provider resends", "", None, "2026-12-16")
+    assert any(n["note_id"] == nid and n["business_date"] == "2026-12-16" for n in repo.notes("swp_cash_processing"))
+    assert db.ensure_columns(db.engine()) == []                       # idempotent
+    reset_settings()

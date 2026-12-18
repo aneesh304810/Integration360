@@ -39,9 +39,12 @@ tasks: give the service a read-only user on a replica
 `pip install "integration360[airflowdb]"`). The REST API is then needed only
 for the one error line of a failed task; the listener supplies it as well.
 
-## The store in the hub database
+## The store in CP 360's database
 
-Set `I360_STORE_URL` to the Integration 360 hub database (Oracle, driver
+Integration 360 is part of CP 360, so its store is CP 360's database. Next to CP 360's
+`CP_CATALOG_DB_DSN` the service needs no store setting: it uses that database, reuses the
+`i360_run`, `i360_task`, `i360_test` and `i360_note` tables CP 360 created (same columns) and
+adds the columns they lack on first start. To keep the store apart instead, set `I360_STORE_URL` to its database (Oracle, driver
 `oracle+oracledb`) as the store owner. Review `integration360 ddl --dialect
 oracle` with the DBA or let the service create the tables on first start;
 `sql/i360_store_schema.sql` has the grants for the store owner and the
