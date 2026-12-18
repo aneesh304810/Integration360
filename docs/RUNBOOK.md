@@ -63,7 +63,7 @@ What to enter, in the order the prompt asks:
 | Connector | What it needs | Leave empty when |
 |---|---|---|
 | store | `I360_STORE_URL`; keep the SQLite default on a laptop | always fine on a laptop |
-| oracle | DSN `<host>:<port>/<service>`, read-only user, password, control-schema owner | you have no Oracle reach from the laptop |
+| oracle | DSN `<host>:<port>/<service>`, read-only user, password, and the three owners: control, staging, RAW | you have no Oracle reach from the laptop |
 | airflow_db | `postgresql+psycopg://<ro-user>:<password>@<replica-host>:5432/airflow` | no read replica yet (the REST API is then used) |
 | airflow | the webserver URL and a user/password or token | the metadata database is connected |
 | dbt | the artifacts folder holding `<dag_id>/target/run_results.json` | the artifacts are in the logs (listener or Splunk) |
@@ -249,7 +249,8 @@ them apart; the settings already do.
 |---|---|---|---|---|
 | Integration 360 hub schema | the store owner | the service's own tables: `i360_*`, `int360_*` | `I360_STORE_URL` | owns and writes |
 | the loader's control schema | the hub's control-schema owner | `FILE_SCHEMA_CONFIG`, `FILE_REGISTRY`, `MICRO_BATCH`, `EVENT_OFFSET`, `SYSTEM_EVENT`, `SUBMISSION`, `SUBMISSION_STATUS`, `GATEWAY_LOG`, `SCHEMA_REGISTRY`, `DATE_CONTROL`, the `RAW_*` tables | `I360_ORACLE_DSN` + `I360_ORACLE_USER`, with `I360_ORACLE_SCHEMA` as the owner prefix | SELECT only |
-| the staging schema | the dbt target owner | the `STG_*` models with `DQ_STATUS_CD` and `DQ_FAIL_REASON_CDS` | the same reader; the schema is named per model in `config/pipelines.yml` | SELECT only |
+| the staging schema | the dbt target owner | the `STG_*` models with `DQ_STATUS_CD` and `DQ_FAIL_REASON_CDS` | the same reader, with `I360_STAGING_SCHEMA` as the owner prefix | SELECT only |
+| the RAW schema | the loader's owner, often the control schema itself | the `RAW_*` tables the bad-rows sample joins to | the same reader, with `I360_RAW_SCHEMA` as the owner prefix | SELECT only |
 
 The store URL and the reader DSN are independent settings, so the Integration 360
 hub schema may sit in the same Oracle instance as the control schema or in a
@@ -307,8 +308,11 @@ do not create a duplicate: set the matching `I360_T_*` variable instead.
 |---|---|
 | `I360_STORE_URL` | the Integration 360 hub schema, as the store owner |
 | `I360_ORACLE_DSN`, `I360_ORACLE_USER`, `I360_ORACLE_PASSWORD` | the instance holding the control schema, as the reader |
-| `I360_ORACLE_SCHEMA` | the control-schema owner, used as the prefix on every control-table name |
-| the `schema` of each staging model in `config/pipelines.yml` | the staging owner |
+| `I360_ORACLE_SCHEMA` | the control-schema owner, the prefix on every control-table name |
+| `I360_STAGING_SCHEMA` | the staging owner, the prefix on every `STG_*` model; empty means the control schema |
+| `I360_RAW_SCHEMA` | the RAW owner, the prefix on every `RAW_*` table; empty means the control schema |
+
+The schema names themselves are entered with `integration360 admin` (the Oracle connector asks for all three) or put in the ConfigMap; they are never written into the repository.
 
 On a laptop none of this is needed: the store is a SQLite file and the reader is
 whatever read-only account the DBA has already granted.

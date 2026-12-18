@@ -34,7 +34,7 @@ class Sources:
         s = s or settings()
         import os
         self.control = OracleControlReader(source)
-        self.hub = HubReader(source, s.oracle_schema)
+        self.hub = HubReader(source, s.oracle_schema, s.staging_schema, s.raw_schema)
         self.loaders = LoaderStatusReader(source)
         self.events = EventReader(source)
         self.gateway = gateway or GatewayReader(source, s.gateway_url, s.gateway_token)

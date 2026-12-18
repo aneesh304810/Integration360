@@ -24,7 +24,9 @@ metadata:
   namespace: <namespace>
 data:
   I360_ORACLE_DSN: "<db-host>:<port>/<service>"
-  I360_ORACLE_SCHEMA: "<control-schema-owner>"
+  I360_ORACLE_SCHEMA: "<control-schema-owner>"       # FILE_SCHEMA_CONFIG, FILE_REGISTRY, the channel tables
+  I360_STAGING_SCHEMA: "<staging-schema-owner>"      # the dbt target owner of the STG_* models
+  I360_RAW_SCHEMA: "<raw-schema-owner>"              # the RAW_* tables; often the control schema
   AIRFLOW_API_URL: "http://<airflow-api-service>.<airflow-namespace>.svc:8080/api/v1"
   I360_DBT_ARTIFACTS: "/mnt/dbt-artifacts"
   I360_LANDING_FOLDER: "/mnt/landing"

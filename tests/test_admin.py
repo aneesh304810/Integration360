@@ -102,13 +102,15 @@ def test_airflow_metadata_database_reader(env, tmp_path, monkeypatch):
     from integration360.config import reset_settings
     url = f"sqlite:///{tmp_path}/airflow.db"
     e = create_engine(url)
+    # the run happened a few hours ago, whatever today is: the admin check counts the last day
+    T = (datetime.now() - __import__('datetime').timedelta(hours=6)).strftime('%Y-%m-%d %H:%M:%S')
     with e.begin() as c:
         c.execute(text("CREATE TABLE dag_run (dag_id TEXT, run_id TEXT, state TEXT, start_date DATETIME, end_date DATETIME, logical_date DATETIME, updated_at DATETIME, conf TEXT)"))
         c.execute(text("CREATE TABLE task_instance (dag_id TEXT, run_id TEXT, task_id TEXT, map_index INTEGER, state TEXT, try_number INTEGER, start_date DATETIME, end_date DATETIME, duration REAL)"))
-        c.execute(text("INSERT INTO dag_run VALUES ('swp_taxlots_processing','scheduled__1','failed','2026-12-17 04:00:00','2026-12-17 04:05:00','2026-12-17 04:00:00','2026-12-17 04:05:00','{\"business_date\": \"20261216\"}')"))
+        c.execute(text("INSERT INTO dag_run VALUES ('swp_taxlots_processing','scheduled__1','failed','" + T + "','" + T + "','" + T + "','" + T + "','{\"business_date\": \"20261216\"}')"))
         c.execute(text("INSERT INTO dag_run VALUES ('old_dag','r0','success','2026-11-01 04:00:00','2026-11-01 04:05:00','2026-11-01 04:00:00','2026-11-01 04:05:00',NULL)"))
-        c.execute(text("INSERT INTO task_instance VALUES ('swp_taxlots_processing','scheduled__1','discover_work_items',-1,'success',1,'2026-12-17 04:00:01','2026-12-17 04:00:03',2.0)"))
-        c.execute(text("INSERT INTO task_instance VALUES ('swp_taxlots_processing','scheduled__1','process_file',0,'failed',2,'2026-12-17 04:00:05','2026-12-17 04:05:00',295.0)"))
+        c.execute(text("INSERT INTO task_instance VALUES ('swp_taxlots_processing','scheduled__1','discover_work_items',-1,'success',1,'" + T + "','" + T + "',2.0)"))
+        c.execute(text("INSERT INTO task_instance VALUES ('swp_taxlots_processing','scheduled__1','process_file',0,'failed',2,'" + T + "','" + T + "',295.0)"))
     rdr = AirflowDbReader(url)
     assert rdr.available and rdr.ping()["ok"] is True
     evs = rdr.pull(datetime(2026, 12, 1))

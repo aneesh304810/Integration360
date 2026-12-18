@@ -26,7 +26,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("I360_OBSERVE_EVERY_S", "0")
     monkeypatch.setenv("I360_SCHEMA_REGISTRY_FILE", "config/schema_registry.yml")
     monkeypatch.setenv("I360_LANDING_FOLDER", str(tmp_path / "landing"))
-    for k in ("I360_WEBHOOK_SECRET", "I360_INGEST_TOKEN", "I360_ORACLE_DSN", "I360_ORACLE_SCHEMA", "AIRFLOW_API_URL", "I360_DBT_ARTIFACTS", "I360_GATEWAY_URL", "I360_ALERT_WEBHOOK"):
+    for k in ("I360_WEBHOOK_SECRET", "I360_INGEST_TOKEN", "I360_ORACLE_DSN", "I360_ORACLE_SCHEMA", "I360_STAGING_SCHEMA", "I360_RAW_SCHEMA", "AIRFLOW_API_URL", "I360_DBT_ARTIFACTS", "I360_GATEWAY_URL", "I360_ALERT_WEBHOOK"):
         monkeypatch.delenv(k, raising=False)
     from integration360.config import reset_settings, settings
     from integration360.store import db

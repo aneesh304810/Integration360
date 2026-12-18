@@ -42,6 +42,8 @@ class Settings:
     oracle_user: str = ""
     oracle_password: str = ""
     oracle_schema: str = ""
+    staging_schema: str = ""   # the dbt target owner of the STG_* models; defaults to oracle_schema
+    raw_schema: str = ""       # the owner of the RAW_* tables; defaults to oracle_schema
     tables: dict = field(default_factory=dict)
     airflow_url: str = ""
     airflow_user: str = ""
@@ -109,6 +111,8 @@ class Settings:
             store_url=env("I360_STORE_URL", "sqlite:///./integration360.db"),
             oracle_dsn=env("I360_ORACLE_DSN"), oracle_user=env("I360_ORACLE_USER"), oracle_password=env("I360_ORACLE_PASSWORD"),
             oracle_schema=env("I360_ORACLE_SCHEMA"),
+            staging_schema=env("I360_STAGING_SCHEMA") or env("I360_ORACLE_SCHEMA"),
+            raw_schema=env("I360_RAW_SCHEMA") or env("I360_ORACLE_SCHEMA"),
             tables={
                 "file_schema_config": env("I360_T_FILE_SCHEMA_CONFIG", "FILE_SCHEMA_CONFIG"),
                 "file_registry": env("I360_T_FILE_REGISTRY", "FILE_REGISTRY"),

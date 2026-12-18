@@ -120,3 +120,33 @@ def test_services_redact_and_normalise():
     assert normalize("airflow", "upstream_failed") == "skipped" and normalize("dbt", "warn") == "warning" and normalize("loader", "QUARANTINED") == "failed"
     win = resolve([{"source": "callback", "status": "ACCEPTED", "at": 1}, {"source": "poll", "status": "PROCESSED", "at": 2}])
     assert win["status"] == "PROCESSED"
+
+
+def test_hub_reader_keeps_the_three_schemas_apart():
+    """STG_* models are read in the staging schema, RAW_* tables in the RAW schema, never in the control schema."""
+    from integration360.adapters.hub_reader import HubReader
+
+    class Recording:
+        available = True
+        def __init__(self): self.sql = []
+        def query(self, sql, params=None):
+            self.sql.append(sql); return []
+
+    src = Recording()
+    h = HubReader(src, "CTL_OWNER", "STG_OWNER", "RAW_OWNER")
+    h.held("stg_account", "2026-12-01")
+    h.bad_rows("stg_account", "raw_accounts", "2026-12-01", ["ACCOUNT_BASE_CURRENCY"])
+    joined = "\n".join(src.sql)
+    assert "STG_OWNER.STG_ACCOUNT" in joined and "RAW_OWNER.RAW_ACCOUNTS" in joined
+    assert "CTL_OWNER.STG_ACCOUNT" not in joined and "CTL_OWNER.RAW_ACCOUNTS" not in joined
+    # with nothing else given, everything falls back to the control schema
+    src2 = Recording(); HubReader(src2, "CTL_OWNER").held("stg_account", "2026-12-01")
+    assert "CTL_OWNER.STG_ACCOUNT" in src2.sql[0]
+
+
+def test_schema_settings_default_to_the_control_schema(monkeypatch):
+    from integration360.config import Settings
+    monkeypatch.setenv("I360_ORACLE_SCHEMA", "CTL_OWNER"); monkeypatch.delenv("I360_STAGING_SCHEMA", raising=False); monkeypatch.delenv("I360_RAW_SCHEMA", raising=False)
+    s = Settings.from_env(); assert s.staging_schema == "CTL_OWNER" and s.raw_schema == "CTL_OWNER"
+    monkeypatch.setenv("I360_STAGING_SCHEMA", "STG_OWNER"); monkeypatch.setenv("I360_RAW_SCHEMA", "RAW_OWNER")
+    s = Settings.from_env(); assert s.staging_schema == "STG_OWNER" and s.raw_schema == "RAW_OWNER"

@@ -33,9 +33,15 @@ def sensitive():
 
 
 class HubReader:
-    def __init__(self, source: Source, schema: str = ""):
+    def __init__(self, source: Source, schema: str = "", staging_schema: str | None = None, raw_schema: str | None = None):
+        """schema: the control-schema owner. The STG_* models live in the dbt target's schema and the RAW_* tables in
+        the loader's; each defaults to the control schema when not given."""
         self.src = source
         self.schema = ident(schema) + "." if schema else ""
+        stg = staging_schema if staging_schema is not None else schema
+        raw = raw_schema if raw_schema is not None else schema
+        self.stg_schema = ident(stg) + "." if stg else ""
+        self.raw_schema = ident(raw) + "." if raw else ""
 
     @property
     def available(self) -> bool:
@@ -44,7 +50,7 @@ class HubReader:
     def held(self, model: str, business_date: str) -> dict:
         """{'model', 'business_date', 'total_rows', 'held_rows', 'reasons': [{'code', 'count'}]} or None when the model cannot be read."""
         try:
-            m = self.schema + ident(model)
+            m = self.stg_schema + ident(model)
         except ValueError:
             return {"model": model, "business_date": business_date, "total_rows": None, "held_rows": None, "reasons": [], "error": "bad identifier"}
         tot = self.src.query(f"SELECT COUNT(*) AS total_rows, SUM(CASE WHEN DQ_STATUS_CD = 'FAIL' THEN 1 ELSE 0 END) AS held_rows FROM {m} "
@@ -56,7 +62,7 @@ class HubReader:
                 "reasons": [{"code": str(r.get("code") or ""), "count": _int(r.get("cnt"))} for r in reasons]}
 
     def bad_rows(self, stg: str, raw: str, business_date: str, cols: list[str], limit: int = 50) -> dict:
-        s, r = self.schema + ident(stg), self.schema + ident(raw)
+        s, r = self.stg_schema + ident(stg), self.raw_schema + ident(raw)
         cl = [ident(c) for c in cols][:12]
         refused = [c for c in cl if sensitive().search(c)]
         if refused:
