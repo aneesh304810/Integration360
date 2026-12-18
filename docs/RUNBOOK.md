@@ -115,16 +115,24 @@ duration, bad records, history, reconciliation and what it is expected to delive
 a page per run with the three answers, what happened, the date's exceptions and
 notes.
 
-To show the same live rows inside CP 360's Integration 360 Run console, start the
-CP 360 UI (`cp360-base-final/ui`) with its Integration 360 base pointed at this
-service. Its dev server proxies `/i360` to port 8080:
+Integration 360 lives under CP 360 as two pages in the Operate section: **Integration
+360 - Run** (the console: pipelines, history, findings, lineage, notes) and **Integration
+360 - Admin** (every connector of this service: state after the last test, fields for
+the address, user id and password, Test, Save & apply behind `I360_ADMIN_TOKEN`). A
+connector that is off or failing shows how to connect it; while no pipeline reports, the
+Run console shows a banner naming the sources that are and are not connected, with a link
+to the Admin page. Both pages read this service, so start the CP 360 UI
+(`cp360-base-final/ui`) with its Integration 360 base pointed at it. Its dev server
+proxies `/i360` to port 8080:
 
 ```powershell
 $env:VITE_I360_API_BASE = "/i360"; npm run dev      # macOS/Linux: VITE_I360_API_BASE=/i360 npm run dev
 ```
 
 The console's LIVE chip then counts the pipelines that have reported, and the
-Lineage tab shows the live column graph.
+Lineage tab shows the live column graph. Saving from the Admin page needs the
+service's `I360_ADMIN_TOKEN`; entered once in the page, it is kept in the browser
+session only.
 ## Part 2. Push the change to OpenShift
 
 ### 2.1 Decide the branch
