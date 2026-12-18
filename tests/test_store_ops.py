@@ -87,3 +87,25 @@ def test_ddl_and_init_store_and_validator(env, capsys, tmp_path, monkeypatch):
     text = "\n".join(validate(settings()))
     assert "retention.events_days" in text and "retention.bogus_days" in text
     reset_settings()
+
+
+def test_plain_oracle_url_is_read_as_the_oracledb_driver():
+    from integration360.store.db import normalize_url
+    assert normalize_url("oracle://u:p@h:1521/?service_name=svc") == "oracle+oracledb://u:p@h:1521/?service_name=svc"
+    assert normalize_url("oracle+cx_oracle://u:p@h:1521/?service_name=svc") == "oracle+oracledb://u:p@h:1521/?service_name=svc"
+    assert normalize_url("oracle+oracledb://u:p@h:1521/?service_name=svc") == "oracle+oracledb://u:p@h:1521/?service_name=svc"
+    assert normalize_url("sqlite:///./x.db") == "sqlite:///./x.db"
+
+
+def test_store_check_names_the_driver_problem_instead_of_crashing(monkeypatch, tmp_path):
+    """A store URL for a driver that is not installed: the admin reports it in one line and moves on."""
+    from integration360.admin import check
+    from integration360.config import reset_settings
+    monkeypatch.setenv("I360_STORE_URL", "oracle+cx_oracle_missing://u:p@h:1521/?service_name=svc")
+    reset_settings()
+    r = check("store")
+    assert r["ok"] is False and "store does not answer" in r["detail"] and "u:p" not in r["detail"]
+    monkeypatch.setenv("I360_STORE_URL", f"sqlite:///{tmp_path}/s.db")
+    reset_settings()
+    assert check("store")["ok"] is True
+    reset_settings()

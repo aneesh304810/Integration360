@@ -13,10 +13,22 @@ from .schema import metadata
 _engine: Engine | None = None
 
 
+def normalize_url(url: str) -> str:
+    """A plain `oracle://` URL means SQLAlchemy's default Oracle driver, cx_Oracle, which is not installed; the
+    service ships python-oracledb, so that spelling (and the explicit cx_oracle one) is read as `oracle+oracledb://`."""
+    u = (url or "").strip()
+    low = u.lower()
+    if low.startswith("oracle://"):
+        return "oracle+oracledb://" + u[len("oracle://"):]
+    if low.startswith("oracle+cx_oracle://"):
+        return "oracle+oracledb://" + u[len("oracle+cx_oracle://"):]
+    return u
+
+
 def engine() -> Engine:
     global _engine
     if _engine is None:
-        url = settings().store_url
+        url = normalize_url(settings().store_url)
         kw = {"future": True}
         if url.startswith("sqlite"):
             kw["connect_args"] = {"check_same_thread": False}
@@ -42,8 +54,24 @@ def now() -> datetime:
 
 def ping() -> bool:
     try:
-        with engine().connect() as c:
-            c.execute(text("SELECT 1"))
+        e = engine()
+        with e.connect() as c:
+            c.execute(text("SELECT 1 FROM dual" if e.dialect.name == "oracle" else "SELECT 1"))
         return True
     except Exception:  # noqa: BLE001
         return False
+
+
+def ping_reason() -> str:
+    """Why the store does not answer, as one line with no credentials in it."""
+    try:
+        e = engine()
+        with e.connect() as c:
+            c.execute(text("SELECT 1 FROM dual" if e.dialect.name == "oracle" else "SELECT 1"))
+        return ""
+    except ModuleNotFoundError as ex:
+        if "cx_Oracle" in str(ex):
+            return "the URL asks for the cx_Oracle driver; write it as oracle+oracledb://... (the service ships python-oracledb)"
+        return f"driver missing: {ex.name}; pip install 'integration360[oracle]'"
+    except Exception as ex:  # noqa: BLE001
+        return type(ex).__name__

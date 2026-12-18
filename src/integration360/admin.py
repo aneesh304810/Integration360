@@ -162,9 +162,15 @@ def check(key: str, transport: httpx.BaseTransport | None = None) -> dict:
     try:
         if key == "store":
             from .store import db
-            db.reset_engine(s.store_url)
+            try:
+                db.reset_engine(s.store_url)
+            except Exception as ex:  # noqa: BLE001  (a bad URL or a missing driver must not take the admin down)
+                why = db.ping_reason() if not isinstance(ex, ModuleNotFoundError) else (
+                    "the URL asks for the cx_Oracle driver; write it as oracle+oracledb://... (the service ships python-oracledb)"
+                    if "cx_Oracle" in str(ex) else f"driver missing: {ex.name}; pip install 'integration360[oracle]'")
+                return _r(False, f"store does not answer: {why}", {"url": _mask_url(s.store_url)})
             ok = db.ping()
-            return _r(ok, "store answers" if ok else "store does not answer", {"url": _mask_url(s.store_url)})
+            return _r(ok, "store answers" if ok else f"store does not answer: {db.ping_reason()}", {"url": _mask_url(s.store_url)})
         if key == "oracle":
             if not s.oracle_dsn:
                 return _r(None, "not configured")

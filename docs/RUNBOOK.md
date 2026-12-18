@@ -350,6 +350,16 @@ credentials in the Secret; the pod starts and the tables appear in the store
 owner's schema; `GET /integration360/health` reports the store and the Oracle
 reader as connected.
 
+## If the admin reports a failure
+
+| Message | Cause | Fix |
+|---|---|---|
+| `No module named 'cx_Oracle'` on the store | the store URL starts with `oracle://`, which SQLAlchemy reads as the cx_Oracle driver | write it as `oracle+oracledb://<user>:<password>@<host>:<port>/?service_name=<service>`; current builds read a plain `oracle://` that way automatically |
+| `oracledb is not installed` | the Oracle extra was not installed | `pip install -e ".[oracle]"` in the virtual environment |
+| `DatabaseError` or `OperationalError` on a connection | wrong DSN, user or password, or no network path to that database | re-run `integration360 admin --only oracle` (or `staging`, `target`, `store`) and re-enter; check the DSN as `<host>:<port>/<service>` |
+| `not readable` after `connected` on staging or target | the connection works but the first model or mart is not granted or not named as in `pipelines.yml` | ask the DBA for `GRANT SELECT` on it, or fix the name and owner |
+| a connector shows old wording or a missing field | the laptop checkout is behind the branch | `git pull`; the editable install picks the code up without reinstalling |
+
 ## Checklist: the order of operations
 
 - [ ] DBA runs the grants from `sql/i360_store_schema.sql` with the five placeholders filled
