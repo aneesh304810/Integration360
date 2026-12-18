@@ -313,7 +313,10 @@ def check_all(transport: httpx.BaseTransport | None = None) -> list[dict]:
 
 
 def _r(ok, detail: str, extra: dict | None = None) -> dict:
-    return {"ok": ok, "state": "ok" if ok else ("off" if ok is None else "failed"), "detail": detail, "checked_at": datetime.utcnow().isoformat(timespec="seconds"), **(extra or {})}
+    """A check's result. The detail is a driver's or a server's message when a check fails, so it goes through the same
+    redactor as every stored free-text field: no hostname, address or credential reaches the page or the terminal."""
+    from .services.redactor import redact
+    return {"ok": ok, "state": "ok" if ok else ("off" if ok is None else "failed"), "detail": redact(detail, 400), "checked_at": datetime.utcnow().isoformat(timespec="seconds"), **(extra or {})}
 
 
 def _mask_url(u: str) -> str:

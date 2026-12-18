@@ -195,3 +195,10 @@ def test_setup_keeps_what_was_entered_when_interrupted(tmp_path, monkeypatch):
     assert "I360_ORACLE_DSN=ctl-host:2000/ctl" in text and "I360_ORACLE_USER=reader" in text
     from integration360.config import reset_settings
     reset_settings()
+
+
+def test_check_results_never_carry_a_hostname():
+    from integration360.admin import _r
+    r = _r(False, "OperationalError: failed to resolve host 'airflow-db.some-project.svc': [Errno 11001] getaddrinfo failed")
+    assert "some-project" not in r["detail"] and "<host>" in r["detail"] and "getaddrinfo" in r["detail"]
+    assert _r(True, "connected; 3 DAG run(s) in the last day")["detail"] == "connected; 3 DAG run(s) in the last day"
