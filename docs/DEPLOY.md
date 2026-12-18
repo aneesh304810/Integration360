@@ -18,6 +18,14 @@ The service user on Oracle needs SELECT on the control schema's tables listed
 in `sql/i360_expected_sources.sql` and on the staging models it is asked to
 count. Nothing else.
 
+## Four connections
+
+The store (`I360_STORE_URL`), the control database (`I360_ORACLE_*`: FILE_SCHEMA_CONFIG, FILE_REGISTRY,
+DATE_CONTROL, the RAW tables), the staging database (`I360_STAGING_*`, the STG_* models; empty = the control
+connection) and the target database (`I360_TARGET_*`, the marts counted per date; empty = off) are four
+separate connections. No SQL joins across them; where staging and RAW are on different databases the bad-rows
+join happens in memory. `docs/RUNBOOK.md` Part 3 has the table.
+
 ## Connectors
 
 Run `integration360 admin` once on a workstation or in the pod to enter each

@@ -8,6 +8,9 @@
 -- Two connections, two jobs, which may be one user or two:
 --   the store owner   owns the i360_* / int360_* tables; I360_STORE_URL connects as it
 --   the source reader read-only on the hub's control schema and staging views; I360_ORACLE_USER connects as it
+-- When staging (stage 2) or the marts (stage 3) sit on another database, the same SELECT grants are made there,
+-- to the users I360_STAGING_USER and I360_TARGET_USER; the service opens one connection per database and never
+-- joins across them.
 
 -- ---- the store owner needs to create its own tables, nothing beyond its schema
 GRANT CREATE SESSION, CREATE TABLE, CREATE SEQUENCE TO <i360_store_owner>;
@@ -33,6 +36,8 @@ GRANT SELECT ON <staging_owner>.STG_ACCOUNT        TO <i360_reader>;
 GRANT SELECT ON <staging_owner>.STG_EOD_POSITIONS  TO <i360_reader>;
 GRANT SELECT ON <control_owner>.RAW_ACCOUNTS       TO <i360_reader>;
 GRANT SELECT ON <control_owner>.RAW_EOD_POSITIONS  TO <i360_reader>;
+-- the marts the service counts per business date (stage 3, on the target database): one grant per table in pipelines.yml `marts:`
+-- GRANT SELECT ON <mart_owner>.<MART_TABLE>        TO <i360_target_reader>;
 
 -- ---- what the store holds (sizes for the DBA)
 -- i360_event              one row per structured event from the task pods     a few thousand a day; kept retention.events_days (90)

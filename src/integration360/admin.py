@@ -22,13 +22,22 @@ from .config import ROOT, reset_settings, settings
 CONNECTORS = [
     {"key": "store", "title": "The service's own store", "why": "where verdicts, runs and events are kept; SQLite on a path, or Oracle",
      "fields": [{"env": "I360_STORE_URL", "label": "Store URL", "secret": True, "placeholder": "sqlite:///./integration360.db  or  oracle+oracledb://<user>:<password>@<host>:<port>/?service_name=<service>"}]},
-    {"key": "oracle", "title": "Hub control schema (Oracle, read-only)", "why": "FILE_SCHEMA_CONFIG, FILE_REGISTRY, staging DQ flags, the event and outbound registries, DATE_CONTROL",
+    {"key": "oracle", "title": "Control connection (Oracle, read-only)", "why": "FILE_SCHEMA_CONFIG, FILE_REGISTRY, DATE_CONTROL, the RAW_* tables, the event and outbound registries",
      "fields": [{"env": "I360_ORACLE_DSN", "label": "DSN", "secret": False, "placeholder": "<host>:<port>/<service>"},
                 {"env": "I360_ORACLE_USER", "label": "User id", "secret": False, "placeholder": "a read-only user"},
                 {"env": "I360_ORACLE_PASSWORD", "label": "Password", "secret": True, "placeholder": ""},
                 {"env": "I360_ORACLE_SCHEMA", "label": "Control schema owner (optional)", "secret": False, "placeholder": "owner of FILE_SCHEMA_CONFIG, FILE_REGISTRY and the channel tables; empty = the user's own"},
-                {"env": "I360_STAGING_SCHEMA", "label": "Staging schema owner (optional)", "secret": False, "placeholder": "the dbt target owner of the STG_* models; empty = the control schema"},
                 {"env": "I360_RAW_SCHEMA", "label": "RAW schema owner (optional)", "secret": False, "placeholder": "owner of the RAW_* tables; empty = the control schema"}]},
+    {"key": "staging", "title": "Staging connection (Oracle, read-only): the STG_* models", "why": "held rows and why (DQ_STATUS_CD, DQ_FAIL_REASON_CDS); its own database when stage 2 is not on the control one",
+     "fields": [{"env": "I360_STAGING_DSN", "label": "DSN", "secret": False, "placeholder": "<host>:<port>/<service>; empty = the control connection"},
+                {"env": "I360_STAGING_USER", "label": "User id", "secret": False, "placeholder": "a read-only user; empty = the control user"},
+                {"env": "I360_STAGING_PASSWORD", "label": "Password", "secret": True, "placeholder": ""},
+                {"env": "I360_STAGING_SCHEMA", "label": "Staging schema owner (optional)", "secret": False, "placeholder": "the dbt target owner of the STG_* models; empty = the control schema"}]},
+    {"key": "target", "title": "Target connection (Oracle, read-only): the marts", "why": "rows landed per mart table and business date (stage 3); empty = mart counts off",
+     "fields": [{"env": "I360_TARGET_DSN", "label": "DSN", "secret": False, "placeholder": "<host>:<port>/<service>"},
+                {"env": "I360_TARGET_USER", "label": "User id", "secret": False, "placeholder": "a read-only user"},
+                {"env": "I360_TARGET_PASSWORD", "label": "Password", "secret": True, "placeholder": ""},
+                {"env": "I360_TARGET_SCHEMA", "label": "Mart schema owner (optional)", "secret": False, "placeholder": "prefix for marts named without an owner in pipelines.yml"}]},
     {"key": "airflow", "title": "Airflow REST API (pull mode)", "why": "runs, task instances, the one error line from a failed task's log",
      "fields": [{"env": "AIRFLOW_API_URL", "label": "API URL", "secret": False, "placeholder": "http://<airflow-api-service>.<namespace>.svc:8080/api/v1"},
                 {"env": "AIRFLOW_API_USER", "label": "User id", "secret": False, "placeholder": ""},
@@ -172,6 +181,35 @@ def check(key: str, transport: httpx.BaseTransport | None = None) -> dict:
             cfg = rdr.configs()
             reg = rdr.registry(date.today().isoformat())
             return _r(True, f"connected; {len(cfg)} active file configurations, {len(reg)} registry rows today", {"dsn": _mask_host(s.oracle_dsn), "user": s.oracle_user})
+        if key in ("staging", "target"):
+            dsn, user, pw, name = ((s.staging_dsn, s.staging_user, s.staging_password, "I360_STAGING_DSN") if key == "staging"
+                                   else (s.target_dsn, s.target_user, s.target_password, "I360_TARGET_DSN"))
+            if not dsn:
+                return _r(None, "not configured" + (" (the staging models are read over the control connection)" if key == "staging" else " (mart counts off)"))
+            if key == "staging" and (dsn, user) == (s.oracle_dsn, s.oracle_user):
+                return _r(True, "same database and user as the control connection; the bad-rows join stays in SQL", {"dsn": _mask_host(dsn), "user": user})
+            try:
+                import oracledb  # noqa: F401, PLC0415
+            except ImportError:
+                return _r(False, "the Oracle driver is not installed: pip install 'integration360[oracle]'")
+            from .adapters import OracleSource
+            src = OracleSource(dsn, user, pw, name=name)
+            if not src.query("SELECT 1 AS ok FROM dual"):
+                return _r(False, src.reason or "no answer from the database")
+            probe = ""
+            if key == "staging":
+                models = [m for p in s.pipelines for m in p.staging]
+                if models:
+                    from .adapters.hub_reader import HubReader
+                    h = HubReader(src, s.oracle_schema, s.staging_schema, s.raw_schema, staging_source=src).held(models[0], date.today().isoformat())
+                    probe = f"; {models[0]} readable" if h and h.get("total_rows") is not None else f"; {models[0]} not readable ({src.reason or 'no rows came back'})"
+            else:
+                marts = [m for p in s.pipelines for m in p.marts]
+                if marts:
+                    from .adapters import TargetReader
+                    c = TargetReader(src, s.target_schema).counts(marts[:1], date.today().isoformat())
+                    probe = f"; {marts[0]} readable" if c and c[0].get("rows") is not None else f"; {marts[0]} not readable ({src.reason or 'no rows came back'})"
+            return _r(True, "connected" + probe, {"dsn": _mask_host(dsn), "user": user})
         if key == "airflow":
             if not s.airflow_url:
                 return _r(None, "not configured (push mode and the listener still work)")

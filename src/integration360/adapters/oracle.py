@@ -39,8 +39,8 @@ class Source(Protocol):
 class OracleSource:
     """Opens a connection per query; the readers are called a few times a cycle, not a thousand."""
 
-    def __init__(self, dsn: str, user: str, password: str):
-        self._dsn, self._user, self._password = dsn, user, password
+    def __init__(self, dsn: str, user: str, password: str, name: str = "I360_ORACLE_DSN"):
+        self._dsn, self._user, self._password, self._name = dsn, user, password, name
         self._reason = ""
 
     @property
@@ -49,7 +49,7 @@ class OracleSource:
 
     @property
     def reason(self) -> str:
-        return self._reason or ("" if self.available else "I360_ORACLE_DSN not set")
+        return self._reason or ("" if self.available else f"{self._name} not set")
 
     def query(self, sql: str, binds: dict | None = None) -> list[dict]:
         if not self.available:
@@ -105,5 +105,21 @@ class FakeSource:
 
 
 def default_source() -> Source:
+    """The control connection: FILE_SCHEMA_CONFIG, FILE_REGISTRY, DATE_CONTROL, the channel tables, the RAW_* tables."""
     s = settings()
     return OracleSource(s.oracle_dsn, s.oracle_user, s.oracle_password)
+
+
+def staging_source(control: Source) -> Source:
+    """The staging connection (STG_* models). The same object as the control connection when it points at the same
+    database and user, so the bad-rows join can stay in SQL; otherwise its own, and the join happens in memory."""
+    s = settings()
+    if (s.staging_dsn, s.staging_user) == (s.oracle_dsn, s.oracle_user):
+        return control
+    return OracleSource(s.staging_dsn, s.staging_user, s.staging_password, name="I360_STAGING_DSN")
+
+
+def target_source() -> Source | None:
+    """The target connection (the marts); None when not configured."""
+    s = settings()
+    return OracleSource(s.target_dsn, s.target_user, s.target_password, name="I360_TARGET_DSN") if s.target_dsn else None

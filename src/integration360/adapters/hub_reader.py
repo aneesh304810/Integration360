@@ -33,10 +33,15 @@ def sensitive():
 
 
 class HubReader:
-    def __init__(self, source: Source, schema: str = "", staging_schema: str | None = None, raw_schema: str | None = None):
-        """schema: the control-schema owner. The STG_* models live in the dbt target's schema and the RAW_* tables in
-        the loader's; each defaults to the control schema when not given."""
+    def __init__(self, source: Source, schema: str = "", staging_schema: str | None = None, raw_schema: str | None = None,
+                 staging_source: Source | None = None):
+        """source: the control connection, where the RAW_* tables are. staging_source: the connection holding the STG_*
+        models when they live on another database (defaults to the control connection). schema: the control-schema
+        owner; the staging and RAW owners each default to it when not given. No SQL joins the two connections: when
+        they differ, bad_rows reads the failed keys from staging and the RAW columns from control, and joins in memory."""
         self.src = source
+        self.stg_src = staging_source or source
+        self.same_connection = self.stg_src is self.src
         self.schema = ident(schema) + "." if schema else ""
         stg = staging_schema if staging_schema is not None else schema
         raw = raw_schema if raw_schema is not None else schema
@@ -45,7 +50,7 @@ class HubReader:
 
     @property
     def available(self) -> bool:
-        return self.src.available
+        return self.stg_src.available
 
     def held(self, model: str, business_date: str) -> dict:
         """{'model', 'business_date', 'total_rows', 'held_rows', 'reasons': [{'code', 'count'}]} or None when the model cannot be read."""
@@ -53,9 +58,9 @@ class HubReader:
             m = self.stg_schema + ident(model)
         except ValueError:
             return {"model": model, "business_date": business_date, "total_rows": None, "held_rows": None, "reasons": [], "error": "bad identifier"}
-        tot = self.src.query(f"SELECT COUNT(*) AS total_rows, SUM(CASE WHEN DQ_STATUS_CD = 'FAIL' THEN 1 ELSE 0 END) AS held_rows FROM {m} "
+        tot = self.stg_src.query(f"SELECT COUNT(*) AS total_rows, SUM(CASE WHEN DQ_STATUS_CD = 'FAIL' THEN 1 ELSE 0 END) AS held_rows FROM {m} "
                              f"WHERE BUSINESS_DATE = TO_DATE(:bd, 'YYYY-MM-DD')", {"bd": business_date})
-        reasons = self.src.query(f"SELECT DQ_FAIL_REASON_CDS AS code, COUNT(*) AS cnt FROM {m} WHERE DQ_STATUS_CD = 'FAIL' AND BUSINESS_DATE = TO_DATE(:bd, 'YYYY-MM-DD') "
+        reasons = self.stg_src.query(f"SELECT DQ_FAIL_REASON_CDS AS code, COUNT(*) AS cnt FROM {m} WHERE DQ_STATUS_CD = 'FAIL' AND BUSINESS_DATE = TO_DATE(:bd, 'YYYY-MM-DD') "
                                  f"GROUP BY DQ_FAIL_REASON_CDS ORDER BY cnt DESC", {"bd": business_date})
         t = tot[0] if tot else {}
         return {"model": model, "business_date": business_date, "total_rows": _int(t.get("total_rows")), "held_rows": _int(t.get("held_rows")),
@@ -68,6 +73,8 @@ class HubReader:
         if refused:
             raise ValueError("column(s) carry identifying values and are never returned: " + ", ".join(refused))
         sel = ", ".join(f"r.{c}" for c in cl)
+        if not self.same_connection:
+            return self._bad_rows_two_connections(stg, raw, s, r, business_date, cl, limit)
         rows = self.src.query(
             f"SELECT r.FILE_ROW_NUMBER AS file_row_number, r.FILE_REGISTRY_ID AS file_registry_id, s.DQ_FAIL_REASON_CDS AS reason{', ' + sel if sel else ''} "
             f"FROM {s} s JOIN {r} r ON r.FILE_REGISTRY_ID = s.FILE_REGISTRY_ID AND r.FILE_ROW_NUMBER = s.FILE_ROW_NUMBER "
@@ -76,6 +83,34 @@ class HubReader:
                              f"(SELECT COUNT(*) FROM {s} WHERE DQ_STATUS_CD = 'FAIL' AND BUSINESS_DATE = TO_DATE(:bd, 'YYYY-MM-DD')) AS bad_rows FROM dual", {"bd": business_date})
         c = cnt[0] if cnt else {}
         return {"stg": stg.upper(), "raw": raw.upper(), "business_date": business_date, "total_rows": _int(c.get("total_rows")), "bad_rows": _int(c.get("bad_rows")), "rows": rows}
+
+    def _bad_rows_two_connections(self, stg: str, raw: str, s: str, r: str, business_date: str, cl: list[str], limit: int) -> dict:
+        """Staging and RAW on different databases: the failed keys come from staging, the RAW columns from control, joined here."""
+        bd = {"bd": business_date}
+        keys = self.stg_src.query(
+            f"SELECT FILE_REGISTRY_ID AS file_registry_id, FILE_ROW_NUMBER AS file_row_number, DQ_FAIL_REASON_CDS AS reason FROM {s} "
+            f"WHERE DQ_STATUS_CD = 'FAIL' AND BUSINESS_DATE = TO_DATE(:bd, 'YYYY-MM-DD') ORDER BY FILE_REGISTRY_ID, FILE_ROW_NUMBER FETCH FIRST {int(limit)} ROWS ONLY", bd)
+        rows = [{"file_row_number": _int(k.get("file_row_number")), "file_registry_id": _int(k.get("file_registry_id")), "reason": k.get("reason")} for k in keys]
+        if rows and cl:
+            by_reg: dict[int, list[int]] = {}
+            for k in rows:
+                by_reg.setdefault(k["file_registry_id"], []).append(k["file_row_number"])
+            sel = ", ".join(cl)
+            found: dict[tuple, dict] = {}
+            for reg, nums in by_reg.items():
+                binds = {"reg": reg}
+                binds.update({f"n{i}": n for i, n in enumerate(nums)})
+                placeholders = ", ".join(f":n{i}" for i in range(len(nums)))
+                for rec in self.src.query(f"SELECT FILE_ROW_NUMBER AS file_row_number, {sel} FROM {r} WHERE FILE_REGISTRY_ID = :reg AND FILE_ROW_NUMBER IN ({placeholders})", binds):
+                    found[(reg, _int(rec.get("file_row_number")))] = rec
+            for k in rows:
+                rec = found.get((k["file_registry_id"], k["file_row_number"])) or {}
+                for c in cl:
+                    k[c.lower()] = rec.get(c.lower())
+        tot = self.src.query(f"SELECT COUNT(*) AS total_rows FROM {r} WHERE BUSINESS_DATE = TO_DATE(:bd, 'YYYY-MM-DD')", bd)
+        bad = self.stg_src.query(f"SELECT COUNT(*) AS bad_rows FROM {s} WHERE DQ_STATUS_CD = 'FAIL' AND BUSINESS_DATE = TO_DATE(:bd, 'YYYY-MM-DD')", bd)
+        return {"stg": stg.upper(), "raw": raw.upper(), "business_date": business_date, "total_rows": _int((tot[0] if tot else {}).get("total_rows")),
+                "bad_rows": _int((bad[0] if bad else {}).get("bad_rows")), "rows": rows, "joined": "in memory"}
 
 
 def _int(v):

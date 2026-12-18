@@ -63,7 +63,9 @@ What to enter, in the order the prompt asks:
 | Connector | What it needs | Leave empty when |
 |---|---|---|
 | store | `I360_STORE_URL`; keep the SQLite default on a laptop | always fine on a laptop |
-| oracle | DSN `<host>:<port>/<service>`, read-only user, password, and the three owners: control, staging, RAW | you have no Oracle reach from the laptop |
+| oracle | the control connection: DSN `<host>:<port>/<service>`, read-only user, password, the control and RAW owners | you have no Oracle reach from the laptop |
+| staging | the staging database: DSN, read-only user, password, the staging owner | stage 2 is on the control database |
+| target | the target database: DSN, read-only user, password, the mart owner | you do not want mart counts yet |
 | airflow_db | `postgresql+psycopg://<ro-user>:<password>@<replica-host>:5432/airflow` | no read replica yet (the REST API is then used) |
 | airflow | the webserver URL and a user/password or token | the metadata database is connected |
 | dbt | the artifacts folder holding `<dag_id>/target/run_results.json` | the artifacts are in the logs (listener or Splunk) |
@@ -165,6 +167,9 @@ Fill every `<placeholder>`:
 | Secret | `AIRFLOW_API_TOKEN` | only if pull mode over REST is wanted |
 | Secret | `I360_ADMIN_TOKEN` | only if the admin page should be able to save |
 | ConfigMap | `I360_ORACLE_DSN`, `I360_ORACLE_SCHEMA` | DSN and the control-schema owner |
+| ConfigMap | `I360_STAGING_DSN` | the staging database, when stage 2 is not on the control database; remove the key otherwise |
+| ConfigMap | `I360_TARGET_DSN`, `I360_TARGET_SCHEMA` | the target database and mart owner; remove to turn mart counts off |
+| Secret | `I360_STAGING_USER`, `I360_STAGING_PASSWORD`, `I360_TARGET_USER`, `I360_TARGET_PASSWORD` | the read-only users on those databases |
 | ConfigMap | `AIRFLOW_API_URL` | the in-cluster webserver service, or remove the key |
 | ConfigMap | `I360_STORE_URL` | keep SQLite for RD, or the hub database URL (see 2.6) |
 | Deployment | `image` | the tag you pushed, or the imagestream from option C |
@@ -240,17 +245,37 @@ oc rollout undo deployment/integration360
 The store is unaffected by a rollback; derived rows can always be rebuilt from the
 events with `integration360 replay --from <archive>` or by the next pull.
 
-## Part 3. The SQL: where each piece runs
+## Part 3. Four connections, and where each piece of SQL runs
 
-The service touches three Oracle schemas, and they are not the same schema. Keep
-them apart; the settings already do.
+The service opens four Oracle connections, each to its own database or schema,
+and no SQL statement ever joins across two of them. Set each one on its own;
+the settings already keep them apart.
+
+| Connection | What is there | Settings | Access |
+|---|---|---|---|
+| 1. Store: the Integration 360 hub database | the service's own tables `i360_*`, `int360_*`; where you run the store DDL | `I360_STORE_URL` (user, password, host and service inside the URL) | owns and writes |
+| 2. Control: stage 1 | `FILE_SCHEMA_CONFIG`, `FILE_REGISTRY`, `DATE_CONTROL`, the channel tables, the `RAW_*` tables | `I360_ORACLE_DSN`, `I360_ORACLE_USER`, `I360_ORACLE_PASSWORD`; owners `I360_ORACLE_SCHEMA`, `I360_RAW_SCHEMA` | SELECT only |
+| 3. Staging: stage 2 | the `STG_*` models with `DQ_STATUS_CD` and `DQ_FAIL_REASON_CDS` | `I360_STAGING_DSN`, `I360_STAGING_USER`, `I360_STAGING_PASSWORD`; owner `I360_STAGING_SCHEMA`; empty = the control connection | SELECT only |
+| 4. Target: stage 3 | the marts, counted per business date as `landed` | `I360_TARGET_DSN`, `I360_TARGET_USER`, `I360_TARGET_PASSWORD`; owner `I360_TARGET_SCHEMA`; the tables per pipeline in `pipelines.yml` under `marts:`; empty = mart counts off | SELECT only |
+
+When staging is on another database than control, the bad-rows page reads the
+failed keys from staging and the RAW columns from control, and joins them in
+memory; the health page says so under the hub reader. When both point at the
+same database and user, the join stays in SQL.
+
+With `integration360 admin`, the connectors are `store`, `oracle` (control),
+`staging` and `target`, in that order; each is tested on the spot. In OpenShift
+the DSNs and owners go in the ConfigMap and the users and passwords in the Secret.
+
+The schemas behind those connections:
 
 | Schema | Owner | What is in it | How the service connects | Access |
 |---|---|---|---|---|
 | Integration 360 hub schema | the store owner | the service's own tables: `i360_*`, `int360_*` | `I360_STORE_URL` | owns and writes |
 | the loader's control schema | the hub's control-schema owner | `FILE_SCHEMA_CONFIG`, `FILE_REGISTRY`, `MICRO_BATCH`, `EVENT_OFFSET`, `SYSTEM_EVENT`, `SUBMISSION`, `SUBMISSION_STATUS`, `GATEWAY_LOG`, `SCHEMA_REGISTRY`, `DATE_CONTROL`, the `RAW_*` tables | `I360_ORACLE_DSN` + `I360_ORACLE_USER`, with `I360_ORACLE_SCHEMA` as the owner prefix | SELECT only |
-| the staging schema | the dbt target owner | the `STG_*` models with `DQ_STATUS_CD` and `DQ_FAIL_REASON_CDS` | the same reader, with `I360_STAGING_SCHEMA` as the owner prefix | SELECT only |
-| the RAW schema | the loader's owner, often the control schema itself | the `RAW_*` tables the bad-rows sample joins to | the same reader, with `I360_RAW_SCHEMA` as the owner prefix | SELECT only |
+| the staging schema | the dbt target owner | the `STG_*` models with `DQ_STATUS_CD` and `DQ_FAIL_REASON_CDS` | the staging connection, with `I360_STAGING_SCHEMA` as the owner prefix | SELECT only |
+| the RAW schema | the loader's owner, often the control schema itself | the `RAW_*` tables the bad-rows sample joins to | the control connection, with `I360_RAW_SCHEMA` as the owner prefix | SELECT only |
+| the mart schema | the target owner | the mart tables listed under `marts:` | the target connection, with `I360_TARGET_SCHEMA` as the owner prefix for names without one | SELECT only |
 
 The store URL and the reader DSN are independent settings, so the Integration 360
 hub schema may sit in the same Oracle instance as the control schema or in a
@@ -309,8 +334,11 @@ do not create a duplicate: set the matching `I360_T_*` variable instead.
 | `I360_STORE_URL` | the Integration 360 hub schema, as the store owner |
 | `I360_ORACLE_DSN`, `I360_ORACLE_USER`, `I360_ORACLE_PASSWORD` | the instance holding the control schema, as the reader |
 | `I360_ORACLE_SCHEMA` | the control-schema owner, the prefix on every control-table name |
+| `I360_STAGING_DSN`, `I360_STAGING_USER`, `I360_STAGING_PASSWORD` | the database holding the `STG_*` models, when it is not the control one |
 | `I360_STAGING_SCHEMA` | the staging owner, the prefix on every `STG_*` model; empty means the control schema |
 | `I360_RAW_SCHEMA` | the RAW owner, the prefix on every `RAW_*` table; empty means the control schema |
+| `I360_TARGET_DSN`, `I360_TARGET_USER`, `I360_TARGET_PASSWORD` | the database holding the marts |
+| `I360_TARGET_SCHEMA` | the mart owner, the prefix on marts named without one |
 
 The schema names themselves are entered with `integration360 admin` (the Oracle connector asks for all three) or put in the ConfigMap; they are never written into the repository.
 

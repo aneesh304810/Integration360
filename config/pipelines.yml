@@ -5,6 +5,8 @@
 # own identifiers: no host, schema owner or credential ever belongs in this file.
 # dag_id must be the DAG id as deployed from swp_dags; several pipelines may share one DAG
 # (one ingestion DAG with mapped tasks per file), and each is judged on its own interfaces.
+# marts: the target tables (stage 3) counted per business date over the target connection, written
+# TABLE (prefixed with I360_TARGET_SCHEMA) or OWNER.TABLE; empty = no mart count for that pipeline.
 timezone: America/New_York
 pipelines:
   - id: file-pos

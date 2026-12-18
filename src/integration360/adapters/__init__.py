@@ -15,14 +15,15 @@ from .hub_reader import HubReader
 from .inbox_reader import InboxReader
 from .landing_trailer_reader import LandingTrailerReader
 from .loader_status_reader import LoaderStatusReader
-from .oracle import FakeSource, OracleSource, Source, default_source
+from .oracle import FakeSource, OracleSource, Source, default_source, staging_source, target_source
 from .oracle_control_reader import OracleControlReader
 from .splunk_reader import SplunkReader
+from .target_reader import TargetReader
 from .schema_registry_reader import SchemaRegistryReader, configs_from_contracts, drift, unknown_codes
 
 __all__ = ["AirflowDbReader", "AirflowReader", "ArchiveReader", "DbtResultsReader", "EventReader", "GatewayReader", "HubReader", "InboxReader", "LandingTrailerReader", "LoaderStatusReader",
            "OracleControlReader", "SchemaRegistryReader", "FakeSource", "OracleSource", "Source", "Sources", "build", "classify", "taxonomy", "drift",
-           "unknown_codes", "gateway_stats", "configs_from_contracts", "SplunkReader"]
+           "unknown_codes", "gateway_stats", "configs_from_contracts", "SplunkReader", "TargetReader"]
 
 
 class Sources:
@@ -30,11 +31,13 @@ class Sources:
 
     def __init__(self, source: Source, s: Settings | None = None, airflow: AirflowReader | None = None, dbt: DbtResultsReader | None = None,
                  gateway: GatewayReader | None = None, registry: SchemaRegistryReader | None = None, landing: LandingTrailerReader | None = None,
-                 splunk: SplunkReader | None = None):
+                 splunk: SplunkReader | None = None, staging: Source | None = None, target: Source | None = None):
         s = s or settings()
         import os
         self.control = OracleControlReader(source)
-        self.hub = HubReader(source, s.oracle_schema, s.staging_schema, s.raw_schema)
+        self.staging_source = staging or source
+        self.hub = HubReader(source, s.oracle_schema, s.staging_schema, s.raw_schema, staging_source=self.staging_source)
+        self.target = TargetReader(target, s.target_schema, str((s.rules.get("target") or {}).get("date_column") or "BUSINESS_DATE"))
         self.loaders = LoaderStatusReader(source)
         self.events = EventReader(source)
         self.gateway = gateway or GatewayReader(source, s.gateway_url, s.gateway_token)
@@ -53,7 +56,9 @@ class Sources:
         """Which sources are connected, for /health and the estate board."""
         return {
             "oracle_control": {"available": self.control.available, "reason": getattr(self.source, "reason", "")},
-            "hub_exceptions": {"available": self.hub.available, "reason": getattr(self.source, "reason", "")},
+            "hub_exceptions": {"available": self.hub.available, "reason": getattr(self.staging_source, "reason", ""),
+                               "via": "the control connection" if self.hub.same_connection else "its own staging connection; bad rows joined in memory"},
+            "target": {"available": self.target.available, "reason": self.target.reason},
             "loader_status": {"available": self.loaders.available, "reason": getattr(self.source, "reason", "")},
             "events": {"available": self.events.available, "reason": getattr(self.source, "reason", "")},
             "gateway": {"available": self.gateway.available, "reason": self.gateway.reason},
@@ -69,4 +74,5 @@ class Sources:
 
 
 def build(s: Settings | None = None) -> Sources:
-    return Sources(default_source(), s)
+    control = default_source()
+    return Sources(control, s, staging=staging_source(control), target=target_source())

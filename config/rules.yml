@@ -28,6 +28,9 @@ gate:
   system_event: EDB                 # the system event that completes the event arm (event 2, batch-date flip)
   file_arm_frequency: DAILY         # the delivery frequency the file arm counts as expected
 
+target:                             # the target layer (the marts), read over its own connection
+  date_column: BUSINESS_DATE        # the column the mart counts are filtered on, per business date
+
 retention:                          # days each kind of row is kept; 0 keeps forever
   events_days: 90                   # the structured events (the archive): the derived rows outlive them
   runs_days: 400                    # runs and their tasks, 13 months

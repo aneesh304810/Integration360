@@ -26,7 +26,8 @@ class Pipeline:
     channel: str                      # file | event | api | outbound
     domain: str = "Non-accounting"
     interfaces: tuple[str, ...] = ()  # FILE_SCHEMA_CONFIG.FILE_NAME values expected (file channel)
-    staging: tuple[str, ...] = ()     # dbt staging models carrying DQ_STATUS_CD
+    staging: tuple[str, ...] = ()     # dbt staging models carrying DQ_STATUS_CD (the staging connection)
+    marts: tuple[str, ...] = ()       # target tables counted per business date (the target connection), e.g. OWNER.TABLE
     topic: str = ""                   # event channel
     route: str = ""                   # api channel
     loader: str = ""                  # outbound channel: the loader type in the submission registry
@@ -44,6 +45,15 @@ class Settings:
     oracle_schema: str = ""
     staging_schema: str = ""   # the dbt target owner of the STG_* models; defaults to oracle_schema
     raw_schema: str = ""       # the owner of the RAW_* tables; defaults to oracle_schema
+    # the staging layer (STG_* models) may live on another database: its own connection, defaulting to the control one
+    staging_dsn: str = ""
+    staging_user: str = ""
+    staging_password: str = ""
+    # the target layer (the marts) is a third connection; empty = mart counts off
+    target_dsn: str = ""
+    target_user: str = ""
+    target_password: str = ""
+    target_schema: str = ""
     tables: dict = field(default_factory=dict)
     airflow_url: str = ""
     airflow_user: str = ""
@@ -113,6 +123,9 @@ class Settings:
             oracle_schema=env("I360_ORACLE_SCHEMA"),
             staging_schema=env("I360_STAGING_SCHEMA") or env("I360_ORACLE_SCHEMA"),
             raw_schema=env("I360_RAW_SCHEMA") or env("I360_ORACLE_SCHEMA"),
+            staging_dsn=env("I360_STAGING_DSN") or env("I360_ORACLE_DSN"), staging_user=env("I360_STAGING_USER") or env("I360_ORACLE_USER"),
+            staging_password=env("I360_STAGING_PASSWORD") or env("I360_ORACLE_PASSWORD"),
+            target_dsn=env("I360_TARGET_DSN"), target_user=env("I360_TARGET_USER"), target_password=env("I360_TARGET_PASSWORD"), target_schema=env("I360_TARGET_SCHEMA"),
             tables={
                 "file_schema_config": env("I360_T_FILE_SCHEMA_CONFIG", "FILE_SCHEMA_CONFIG"),
                 "file_registry": env("I360_T_FILE_REGISTRY", "FILE_REGISTRY"),
@@ -200,6 +213,7 @@ def load_pipelines(path: str, accounting_domains: set | None = None) -> list[Pip
             id=str(row["id"]), dag_id=str(row.get("dag_id") or row["id"]), name=str(row.get("name") or row["id"]),
             channel=str(row.get("channel") or "file"), domain=str(row.get("domain") or "Non-accounting"),
             interfaces=tuple(str(x) for x in (row.get("interfaces") or [])), staging=tuple(str(x) for x in (row.get("staging") or [])),
+            marts=tuple(str(x) for x in (row.get("marts") or [])),
             topic=str(row.get("topic") or ""), route=str(row.get("route") or ""), loader=str(row.get("loader") or ""), sla=str(row.get("sla") or ""),
             accounting=str(row.get("domain") or "Non-accounting").lower() in (accounting_domains or {"accounting"}),
         ))

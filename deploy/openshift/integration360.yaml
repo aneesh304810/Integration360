@@ -16,6 +16,10 @@ stringData:
   AIRFLOW_API_TOKEN: <optional>
   AIRFLOW_DB_URL: <optional, postgresql+psycopg://<ro-user>:<password>@<replica-host>:5432/airflow>
   I360_ADMIN_TOKEN: <optional, enables saving from the admin page>
+  I360_STAGING_USER: <optional, read-only user on the staging database; empty = the control user>
+  I360_STAGING_PASSWORD: <optional>
+  I360_TARGET_USER: <optional, read-only user on the target database>
+  I360_TARGET_PASSWORD: <optional>
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -27,6 +31,9 @@ data:
   I360_ORACLE_SCHEMA: "<control-schema-owner>"       # FILE_SCHEMA_CONFIG, FILE_REGISTRY, the channel tables
   I360_STAGING_SCHEMA: "<staging-schema-owner>"      # the dbt target owner of the STG_* models
   I360_RAW_SCHEMA: "<raw-schema-owner>"              # the RAW_* tables; often the control schema
+  I360_STAGING_DSN: "<staging-db-host>:<port>/<service>"   # stage 2 on its own database; remove to read staging over the control connection
+  I360_TARGET_DSN: "<target-db-host>:<port>/<service>"     # stage 3, the marts; remove to turn mart counts off
+  I360_TARGET_SCHEMA: "<mart-schema-owner>"
   AIRFLOW_API_URL: "http://<airflow-api-service>.<airflow-namespace>.svc:8080/api/v1"
   I360_DBT_ARTIFACTS: "/mnt/dbt-artifacts"
   I360_LANDING_FOLDER: "/mnt/landing"
