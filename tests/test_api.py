@@ -37,7 +37,8 @@ def test_console_contract_pipelines_history_runs_findings_search(client, observe
 def test_channel_pages(client, observed):
     fl = client.get("/integration360/files", params={"date": BD}).json()
     assert fl["counts"]["absent"] == 5 and fl["counts"]["quarantined"] == 2
-    assert any(f["interface"] == "FUNDCUTOFF" and not f["expected"] and f["error_code"] == "ZERO_ROWS_NOT_ALLOWED" for f in fl["files"])
+    # FUNDCUTOFF now has a contract and a pipeline (reference data), so it is expected; it still shows the zero-row rejection
+    assert any(f["interface"] == "FUNDCUTOFF" and f["expected"] and f["error_code"] == "ZERO_ROWS_NOT_ALLOWED" for f in fl["files"])
     absent = [f["interface"] for f in fl["files"] if f["status"] == "ABSENT"]
     assert "TAXLOTS" in absent and fl["landing"][1]["trailer_count"] == 2
     ev = client.get("/integration360/events", params={"date": BD}).json()

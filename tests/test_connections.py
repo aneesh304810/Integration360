@@ -184,7 +184,7 @@ def test_a_table_may_name_its_own_date_column():
             seen.append(sql); return [{"cnt": 5}]
     rdr = TargetReader(Rec(), "STG_OWNER", "BUSINESS_DATE")
     out = rdr.counts(["int_account", "int_bbh_entity_star@UPD_DATE", "OTHER.int_open_trade@EFFECTIVE_DATE"], "2026-12-16")
-    assert [o["date_column"] for o in out] == ["BUSINESS_DATE", "UPD_DATE", "EFFECTIVE_DATE"] and out[1]["table"] == "INT_BBH_ENTITY_STAR"
+    assert [o.get("date_column", "BUSINESS_DATE") for o in out] == ["BUSINESS_DATE", "UPD_DATE", "EFFECTIVE_DATE"] and out[1]["table"] == "INT_BBH_ENTITY_STAR"
     assert "TRUNC(BUSINESS_DATE)" in seen[0] and "STG_OWNER.INT_BBH_ENTITY_STAR" in seen[1] and "TRUNC(UPD_DATE)" in seen[1] and "OTHER.INT_OPEN_TRADE" in seen[2] and "TRUNC(EFFECTIVE_DATE)" in seen[2]
     assert rdr.counts(["int_x@bad col"], "2026-12-16")[0]["error"] == "bad identifier"
 

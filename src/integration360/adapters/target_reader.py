@@ -72,7 +72,9 @@ class TargetReader:
             if not got:
                 out.append({"table": table.upper(), "rows": None, "error": self.src.reason if self.src else "no connection"})
                 continue
-            row = {"table": table.upper(), "rows": int(got[0].get("cnt") or 0), "date_column": date_col}
+            row = {"table": table.upper(), "rows": int(got[0].get("cnt") or 0)}
+            if date_col != self.date_column:
+                row["date_column"] = date_col      # only when the table names its own
             if self.mode == "on_or_after":
                 tot = self.src.query(f"SELECT COUNT(*) AS cnt FROM {name}", {})
                 row["total"] = int(tot[0].get("cnt") or 0) if tot else None
