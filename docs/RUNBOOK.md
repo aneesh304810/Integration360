@@ -240,8 +240,86 @@ oc rollout undo deployment/integration360
 The store is unaffected by a rollback; derived rows can always be rebuilt from the
 events with `integration360 replay --from <archive>` or by the next pull.
 
+## Part 3. The SQL: where each piece runs
+
+The service touches three Oracle schemas, and they are not the same schema. Keep
+them apart; the settings already do.
+
+| Schema | Owner | What is in it | How the service connects | Access |
+|---|---|---|---|---|
+| Integration 360 hub schema | the store owner | the service's own tables: `i360_*`, `int360_*` | `I360_STORE_URL` | owns and writes |
+| the loader's control schema | the hub's control-schema owner | `FILE_SCHEMA_CONFIG`, `FILE_REGISTRY`, `MICRO_BATCH`, `EVENT_OFFSET`, `SYSTEM_EVENT`, `SUBMISSION`, `SUBMISSION_STATUS`, `GATEWAY_LOG`, `SCHEMA_REGISTRY`, `DATE_CONTROL`, the `RAW_*` tables | `I360_ORACLE_DSN` + `I360_ORACLE_USER`, with `I360_ORACLE_SCHEMA` as the owner prefix | SELECT only |
+| the staging schema | the dbt target owner | the `STG_*` models with `DQ_STATUS_CD` and `DQ_FAIL_REASON_CDS` | the same reader; the schema is named per model in `config/pipelines.yml` | SELECT only |
+
+The store URL and the reader DSN are independent settings, so the Integration 360
+hub schema may sit in the same Oracle instance as the control schema or in a
+different one. Nothing in the service joins across them: every join happens in
+memory.
+
+Three pieces of SQL, three different logins:
+
+| SQL | Run as | Run where | When |
+|---|---|---|---|
+| the output of `integration360 ddl --dialect oracle` | the store owner | the Integration 360 hub schema | before first start, if the DBA wants to review it; otherwise skip it, the service creates its tables on first start |
+| `sql/i360_store_schema.sql` | a DBA with grant rights | the instance(s) holding the three schemas | once, before the service users can connect |
+| `sql/i360_expected_sources.sql` | the control-schema owner | the loader's control schema | only if the hub does not yet have the event, outbound and API channel tables; each CREATE is guarded, so it is harmless where a table exists |
+
+### 3.1 The store DDL
+
+```bash
+integration360 ddl --dialect oracle > i360_store.sql
+```
+
+Open it in SQL Developer or `sqlplus` connected **as the store owner** and run it.
+It creates only the service's tables, in that owner's schema. Never run it in the
+control schema. If nobody needs to review it, do not run it at all: on first start
+the service creates the same tables when the store owner has `CREATE TABLE`.
+
+### 3.2 The grants
+
+`sql/i360_store_schema.sql` is for the DBA. Fill the placeholders:
+
+| Placeholder | Meaning |
+|---|---|
+| `<i360_store_owner>` | the Integration 360 hub schema's owner |
+| `<i360_reader>` | the read-only user the service uses for the control and staging schemas |
+| `<control_owner>` | the owner of `FILE_SCHEMA_CONFIG`, `FILE_REGISTRY` and the channel tables |
+| `<staging_owner>` | the dbt target owner of the `STG_*` models |
+| `<tablespace>` | where the store's tables live |
+
+The store owner gets `CREATE SESSION`, `CREATE TABLE`, `CREATE SEQUENCE` and a
+quota, nothing on anyone else's schema. The reader gets `SELECT` on exactly the
+tables and models the service reads: add one `GRANT SELECT` per staging model and
+RAW table named in `config/pipelines.yml`. The store owner and the reader can be
+one user if the team prefers; two keeps the write grant away from the hub's data.
+
+### 3.3 The expected sources
+
+`sql/i360_expected_sources.sql` documents, in DDL form, the columns the readers
+select from the control schema. The loader's two tables exist already. The others
+come with the event, outbound and API channels. Run it as the control-schema owner
+only when the hub has not built them yet. If the hub names a table differently,
+do not create a duplicate: set the matching `I360_T_*` variable instead.
+
+### 3.4 What this means for each setting
+
+| Setting | Points at |
+|---|---|
+| `I360_STORE_URL` | the Integration 360 hub schema, as the store owner |
+| `I360_ORACLE_DSN`, `I360_ORACLE_USER`, `I360_ORACLE_PASSWORD` | the instance holding the control schema, as the reader |
+| `I360_ORACLE_SCHEMA` | the control-schema owner, used as the prefix on every control-table name |
+| the `schema` of each staging model in `config/pipelines.yml` | the staging owner |
+
+On a laptop none of this is needed: the store is a SQLite file and the reader is
+whatever read-only account the DBA has already granted.
+
+Order on OpenShift: the DBA runs the grants; you put the store URL and the reader
+credentials in the Secret; the pod starts and the tables appear in the store
+owner's schema; `GET /integration360/health` reports the store and the Oracle
+reader as connected.
+
 ## What must not happen
 
 - No filled manifest, `.env`, or secret in a commit.
-- The Oracle user is read-only; the service never writes to the hub control schema.
+- The reader is read-only; the service never writes to the control or staging schema. It writes only to its own schema.
 - The image tag names a commit; `latest` only in RD.
