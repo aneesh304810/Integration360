@@ -16,6 +16,7 @@ pipelines:
     domain: Accounting
     interfaces: [EOD_POSITIONS, EODPOSVALAGGR]
     staging: [stg_eod_positions]
+    marts: [POSITION]      # the holding mart the positions land in; prefixed with I360_TARGET_SCHEMA, or write OWNER.TABLE
     sla: "06:30"
   - id: file-cash
     dag_id: swp_cash_processing
@@ -56,6 +57,7 @@ pipelines:
     domain: Accounting
     interfaces: [TAXLOTS]
     staging: [stg_taxlot]
+    marts: [TAXLOT]        # the lot-level holding mart; rename to the dbt relation name if it differs
     sla: "06:45"
   - id: file-txn
     dag_id: swp_transactions_processing
