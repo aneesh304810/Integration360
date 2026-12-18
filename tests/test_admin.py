@@ -149,7 +149,7 @@ def test_setup_skips_user_and_password_after_a_url_dsn_and_survives_end_of_input
     from integration360 import admin as adm
     from integration360.cli import main
     for k in ("I360_ORACLE_DSN", "I360_ORACLE_USER", "I360_ORACLE_PASSWORD", "I360_ORACLE_SCHEMA", "I360_RAW_SCHEMA"):
-        monkeypatch.delenv(k, raising=False)       # also restores the environment after apply() has written into it
+        monkeypatch.setenv(k, "")       # recorded, so teardown puts the environment back after apply() has written into it
     asked, answers = [], iter(["oracle+oracledb://ctl_reader:pw1@ctl-host:2000/ctl", EOFError()])
 
     def fake_input(prompt):
@@ -178,7 +178,7 @@ def test_setup_keeps_what_was_entered_when_interrupted(tmp_path, monkeypatch):
     from integration360 import admin as adm
     from integration360.cli import main
     for k in ("I360_ORACLE_DSN", "I360_ORACLE_USER", "I360_ORACLE_PASSWORD", "I360_ORACLE_SCHEMA", "I360_RAW_SCHEMA"):
-        monkeypatch.delenv(k, raising=False)
+        monkeypatch.setenv(k, "")       # recorded, so teardown puts the environment back after apply() has written into it
     answers = iter(["ctl-host:2000/ctl", "reader", KeyboardInterrupt()])
 
     def fake_input(prompt):
