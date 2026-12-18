@@ -1,0 +1,247 @@
+# Runbook: from a laptop to OpenShift
+
+Placeholders are in angle brackets. No hostname, user id, password or schema owner
+belongs in this file or anywhere else in the repository: they go into the secrets
+file on a laptop and into the Secret object on OpenShift.
+
+## Part 1. Run it on a laptop
+
+### 1.1 Prerequisites
+
+- Python 3.11 or 3.12 (`python --version`)
+- git
+- For the Oracle connectors: nothing extra, the `oracledb` driver is pure Python (thin mode)
+- For the Airflow metadata database: the `airflowdb` extra installs `psycopg`
+- For column lineage: the `lineage` extra installs `sqlglot`
+
+### 1.2 Get the code
+
+```bash
+git clone https://github.com/aneesh304810/Integration360.git
+cd Integration360
+git checkout claude/final-codebase-selection-f9tet0
+```
+
+### 1.3 Install
+
+Windows (PowerShell):
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -e ".[test,oracle,airflowdb,lineage]"
+```
+
+macOS / Linux:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[test,oracle,airflowdb,lineage]"
+```
+
+### 1.4 Prove the install before touching any connector
+
+```bash
+integration360 validate      # the four rule files agree with each other
+pytest -q                    # the test suite; everything runs on SQLite, nothing reaches out
+```
+
+Both must be clean. `validate` is also what CI runs before a deploy.
+
+### 1.5 Enter the connectors
+
+```bash
+integration360 admin                 # prompts for each connector; tests each; writes .env (mode 0600)
+integration360 admin test            # re-test everything in .env
+integration360 admin show            # the values, masked
+integration360 admin --only oracle,airflow_db   # just those two
+```
+
+What to enter, in the order the prompt asks:
+
+| Connector | What it needs | Leave empty when |
+|---|---|---|
+| store | `I360_STORE_URL`; keep the SQLite default on a laptop | always fine on a laptop |
+| oracle | DSN `<host>:<port>/<service>`, read-only user, password, control-schema owner | you have no Oracle reach from the laptop |
+| airflow_db | `postgresql+psycopg://<ro-user>:<password>@<replica-host>:5432/airflow` | no read replica yet (the REST API is then used) |
+| airflow | the webserver URL and a user/password or token | the metadata database is connected |
+| dbt | the artifacts folder holding `<dag_id>/target/run_results.json` | the artifacts are in the logs (listener or Splunk) |
+| splunk | search head URL, token, index | the forwarder has a second output to this service |
+| archive | the folder the collector's file sink writes to | no file sink |
+| gateway | the call-log URL and token, when it is not a table | the `GATEWAY_LOG` table is readable through oracle |
+| landing | a read-only path to the landing folder | not mounted on the laptop |
+| ingest | `I360_INGEST_TOKEN` or `I360_WEBHOOK_SECRET` | nothing pushes to the laptop |
+| admin | `I360_ADMIN_TOKEN`, to allow saving from the web page | you only use the CLI |
+
+The `.env` file is gitignored. Never copy its values into a chat, a ticket or a commit.
+
+### 1.6 Start the service
+
+```bash
+integration360 serve --port 8080
+```
+
+Then open:
+
+| URL | What you see |
+|---|---|
+| http://localhost:8080/ | the estate board for today |
+| http://localhost:8080/integration360/admin | every connector: state, last test, test again, apply |
+| http://localhost:8080/integration360/health | ok, and which sources are connected and why not |
+| http://localhost:8080/integration360/sources | the same, in full |
+| http://localhost:8080/docs | the API |
+
+With no connectors the board is empty but the service is up. That is the correct
+state for a first start.
+
+### 1.7 One observation cycle by hand
+
+```bash
+integration360 observe                 # one cycle now: verdicts and gaps for today
+integration360 pull --since-minutes 60 # Airflow runs and dbt artifacts from the last hour
+integration360 sources                 # which sources answered
+```
+
+### 1.8 Point the CP 360 console at it
+
+In the CP 360 repository (`cp360-base-final`) the console reads the service's
+`/integration360` routes. Run the service on 8080 and start the CP 360 UI with its
+API base pointing at `http://localhost:8080`. The Integration 360 Run console and
+its Lineage tab then show live rows.
+
+## Part 2. Push the change to OpenShift
+
+### 2.1 Decide the branch
+
+The work is on `claude/final-codebase-selection-f9tet0`. Either open a pull request
+into `main` and deploy from `main`, or deploy from the branch for RD. The image
+tag should name the commit (`git rev-parse --short HEAD`) so the running pod can
+always be traced to the code.
+
+### 2.2 Build the image
+
+Option A, the team's Jenkins pipeline (preferred: the same path as the Airflow and
+dbt images). The job needs only:
+
+- Dockerfile: `deploy/Dockerfile`
+- build context: the repository root
+- tag: `<registry>/<team>/integration360:<git-sha>`
+
+Option B, a laptop with Docker or Podman, for RD:
+
+```bash
+docker build -f deploy/Dockerfile -t <registry>/<team>/integration360:<git-sha> .
+docker login <registry>
+docker push <registry>/<team>/integration360:<git-sha>
+```
+
+Option C, let OpenShift build it (no Docker on the laptop):
+
+```bash
+oc login <cluster-api-url>
+oc project <namespace>
+oc new-build --name integration360 --binary --strategy docker
+oc start-build integration360 --from-dir . --follow
+# the image is then imagestream integration360:latest in the namespace
+```
+
+The image installs the Oracle driver, runs as user 1001, listens on 8080, and
+defaults its store to SQLite on `/data`.
+
+### 2.3 Prepare the manifest
+
+```bash
+cp deploy/openshift/integration360.yaml /tmp/i360.yaml     # work on a copy; never commit the filled copy
+```
+
+Fill every `<placeholder>`:
+
+| Object | Key | Value |
+|---|---|---|
+| Secret | `I360_ORACLE_USER`, `I360_ORACLE_PASSWORD` | the read-only user on the hub control schema |
+| Secret | `I360_INGEST_TOKEN` | a token you generate; the same value goes to the log forwarder and the Airflow callbacks |
+| Secret | `AIRFLOW_DB_URL` | the read-replica URL, when there is one |
+| Secret | `AIRFLOW_API_TOKEN` | only if pull mode over REST is wanted |
+| Secret | `I360_ADMIN_TOKEN` | only if the admin page should be able to save |
+| ConfigMap | `I360_ORACLE_DSN`, `I360_ORACLE_SCHEMA` | DSN and the control-schema owner |
+| ConfigMap | `AIRFLOW_API_URL` | the in-cluster webserver service, or remove the key |
+| ConfigMap | `I360_STORE_URL` | keep SQLite for RD, or the hub database URL (see 2.6) |
+| Deployment | `image` | the tag you pushed, or the imagestream from option C |
+| Deployment | `<dbt-artifacts-pvc>`, `<landing-pvc>` | the existing claims, or delete those two volumes and mounts |
+| everything | `<namespace>` | the project |
+
+Better than typing secrets into the file: create the Secret from the command line
+and delete the Secret block from the copy.
+
+```bash
+oc create secret generic integration360-secrets \
+  --from-literal=I360_ORACLE_USER=<ro-user> \
+  --from-literal=I360_ORACLE_PASSWORD=<password> \
+  --from-literal=I360_INGEST_TOKEN=$(openssl rand -hex 32) \
+  --from-literal=AIRFLOW_DB_URL='postgresql+psycopg://<ro-user>:<password>@<replica-host>:5432/airflow'
+```
+
+### 2.4 Apply
+
+```bash
+oc apply -f /tmp/i360.yaml
+oc rollout status deployment/integration360
+oc get route integration360 -o jsonpath='{.spec.host}{"\n"}'
+```
+
+### 2.5 Check
+
+```bash
+HOST=$(oc get route integration360 -o jsonpath='{.spec.host}')
+curl -s https://$HOST/integration360/health | python -m json.tool
+curl -s https://$HOST/integration360/sources | python -m json.tool
+curl -s -X POST https://$HOST/integration360/observe | python -m json.tool
+oc logs deployment/integration360 --tail=100
+```
+
+`health` says ok and lists every source as connected or not, with the reason.
+`observe` runs one cycle and returns the verdicts and gaps it produced. The board
+is at `https://$HOST/`, the admin page at `https://$HOST/integration360/admin`.
+
+### 2.6 Move the store to the hub database (before a second replica)
+
+```bash
+integration360 ddl --dialect oracle > /tmp/i360_store.sql   # review with the DBA
+```
+
+Grants are in `sql/i360_store_schema.sql`. Then set `I360_STORE_URL` in the
+ConfigMap to `oracle+oracledb://<store-owner>:<password>@<host>:<port>/?service_name=<service>`
+(the password part belongs in the Secret, so move the whole key there), and
+`oc rollout restart deployment/integration360`. Tables are created on first start
+if the DBA did not run the DDL. Retention runs daily from `rules.yml`.
+
+### 2.7 Wire the three ways in
+
+1. **The log forwarder** (no change on the task pods). Add the second output from
+   `integration/logging/clusterlogforwarder-sink.example.yaml` to the cluster's
+   ClusterLogForwarder; its Secret carries `I360_INGEST_TOKEN`; the URL is the
+   in-cluster service `http://integration360.<namespace>.svc:8080/services/collector/event`.
+2. **Airflow callbacks**. Copy `integration/airflow/i360_callbacks.py` into the
+   DAG folder, add it to `default_args` and the DAG, set `I360_URL` and
+   `I360_INGEST_TOKEN` on the Airflow deployment.
+3. **dbt post-run and the manifest**. Add `integration/dbt/i360_post_run.py` as the
+   step after `dbt build`; in the dbt image build, after `dbt compile`, run
+   `integration/ci/post_manifest.py` so the column lineage is current.
+
+Any one of the three is enough to start; all three leave identical rows.
+
+### 2.8 Roll back
+
+```bash
+oc rollout undo deployment/integration360
+```
+
+The store is unaffected by a rollback; derived rows can always be rebuilt from the
+events with `integration360 replay --from <archive>` or by the next pull.
+
+## What must not happen
+
+- No filled manifest, `.env`, or secret in a commit.
+- The Oracle user is read-only; the service never writes to the hub control schema.
+- The image tag names a commit; `latest` only in RD.

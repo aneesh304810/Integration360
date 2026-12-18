@@ -29,7 +29,8 @@ rollups by channel and date.
 
 The whole picture, sources to readers, is drawn in `docs/architecture.svg`
 (`docs/architecture.png` is the same drawing rendered); `docs/ARCHITECTURE.md`
-walks through it plane by plane.
+walks through it plane by plane. `docs/RUNBOOK.md` takes the service from a
+laptop to OpenShift step by step.
 
 ## Run it
 
