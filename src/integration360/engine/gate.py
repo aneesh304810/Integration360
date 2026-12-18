@@ -27,6 +27,11 @@ def evaluate(s: Settings, business_date: str, boxes: list[dict], system_events: 
                                                  "expected": len(expected), "archived": len(expected) - len(missing), "missing": missing[:10]}]}
     arm_b["met"] = all(c["met"] for c in arm_b["conditions"])
     dc = (date_control or {}).get("status")
-    return {"business_date": business_date, "date_control": dc, "triggered": str(dc or "").upper() in ("TRIGGER", "TRIGGERED", "CLOSED"),
+    d = date_control or {}
+    iso = lambda v: v.isoformat() if hasattr(v, "isoformat") else (str(v) if v else None)  # noqa: E731
+    triggered = str(dc or "").upper() in ("TRIGGER", "TRIGGERED", "COMPLETE", "COMPLETED", "CLOSED") or bool(d.get("triggered_at")) or bool(d.get("completed_at"))
+    return {"business_date": business_date, "date_control": dc, "triggered": triggered,
+            "date_control_detail": {"status": dc, "sla_cutoff": iso(d.get("sla_cutoff")), "triggered_at": iso(d.get("triggered_at")), "completed_at": iso(d.get("completed_at")),
+                                    "ingestion_run_id": d.get("ingestion_run_id"), "transformation_run_id": d.get("transformation_run_id")} if date_control else None,
             "satisfied": arm_a["met"] or arm_b["met"], "arms": [arm_a, arm_b],
             "system_events": [{"name": e.get("name"), "received_at": e.get("received_at").isoformat() if e.get("received_at") else None} for e in system_events]}

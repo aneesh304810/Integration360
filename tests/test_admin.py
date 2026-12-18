@@ -35,7 +35,7 @@ def test_checks_say_what_they_found(env, dbt_dir, tmp_path, monkeypatch):
     assert admin.check("dbt")["ok"] and "1 run_results.json" in admin.check("dbt")["detail"]
     assert admin.check("landing")["ok"] and "2 .out file" in admin.check("landing")["detail"]
     assert admin.check("store")["ok"]
-    assert admin.check("registry")["detail"] == "38 contract(s)"
+    assert admin.check("registry")["detail"] == "44 contract(s)"
     assert admin.check("oracle")["state"] == "off"
     assert admin.check("ingest")["state"] == "off"
     ok = httpx.MockTransport(lambda r: httpx.Response(200, json={"dags": [], "total_entries": 7}))
@@ -89,7 +89,7 @@ def test_cli_admin_show_and_test(env, tmp_path, capsys, monkeypatch):
     assert "I360_ORACLE_USER" in out and "(empty)" in out and "I360_DBT_ARTIFACTS" in out
     assert main(["admin", "test", "--only", "store,registry,oracle"]) == 0
     out = capsys.readouterr().out
-    assert "store" in out and "38 contract" in out and "not configured" in out
+    assert "store" in out and "44 contract" in out and "not configured" in out
 
 
 def test_airflow_metadata_database_reader(env, tmp_path, monkeypatch):

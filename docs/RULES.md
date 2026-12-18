@@ -129,3 +129,19 @@ names, compiling patterns, a known time zone, known loader-event statuses.
 The judgement itself: how completeness, timeliness and correctness are
 derived per channel, the gate's two arms, what counts as a gap. Those are the
 design, and changing them is a change to the design, with a test.
+
+## Stage 2 and target tables with their own date column
+
+`intermediate:` and `marts:` entries are table names, optionally `OWNER.TABLE`. A table
+whose date column is not the layer's default (`BUSINESS_DATE` for stage 2, `UPD_DATE`
+for the target) names it after `@`: `int_bbh_entity_star@UPD_DATE`,
+`int_bbh_open_trade_star@EFFECTIVE_DATE`. The counter uses that column for that table
+only; everything else about the layer stays as `rules.yml` says.
+
+## The date control row
+
+`DATE_CONTROL` carries, per business date: `STATUS` (PENDING by default), `SLA_CUTOFF_TS`,
+`TRIGGER_TS` (the transformation was triggered), `COMPLETE_TS` (the date completed) and
+the ingestion and transformation DAG run ids. The gate reads all of them: a trigger or a
+completion timestamp counts as triggered whatever the status word says, and the detail
+is on the gate for the listener page and the verdict.

@@ -32,17 +32,23 @@ class TargetReader:
             return f"{self.setting} not set: counts off"
         return self.src.reason
 
+    def _split(self, spec: str) -> tuple[str, str]:
+        """'TABLE' or 'OWNER.TABLE', optionally '@DATE_COLUMN' for a table whose date column differs from the layer's."""
+        table, _, col = str(spec).partition("@")
+        return table.strip(), (ident(col.strip()) if col.strip() else self.date_column)
+
     def _name(self, table: str) -> str:
         parts = table.split(".")
         if len(parts) == 2:
             return ident(parts[0]) + "." + ident(parts[1])
         return self.schema + ident(table)
 
-    def _where(self) -> tuple[str, bool]:
+    def _where(self, date_col: str | None = None) -> tuple[str, bool]:
+        col = date_col or self.date_column
         if self.mode == "equals":
-            w = f"TRUNC({self.date_column}) = TO_DATE(:bd, 'YYYY-MM-DD')"
+            w = f"TRUNC({col}) = TO_DATE(:bd, 'YYYY-MM-DD')"
         else:
-            w = f"TRUNC({self.date_column}) >= TO_DATE(:bd, 'YYYY-MM-DD')"
+            w = f"TRUNC({col}) >= TO_DATE(:bd, 'YYYY-MM-DD')"
         if self.writer_column and self.writer:
             return w + f" AND {self.writer_column} = :writer", True
         return w, False
@@ -51,21 +57,22 @@ class TargetReader:
         """[{'table', 'rows', 'total'?}] for the date; rows is None when the table could not be read (the reason is kept).
         In on_or_after mode `total` is the table's whole row count, since a current-state table is not partitioned by date."""
         out = []
-        where, with_writer = self._where()
         for t in tables or ():
             try:
-                name = self._name(str(t))
+                table, date_col = self._split(str(t))
+                name = self._name(table)
             except ValueError:
                 out.append({"table": str(t).upper(), "rows": None, "error": "bad identifier"})
                 continue
+            where, with_writer = self._where(date_col)
             binds = {"bd": business_date}
             if with_writer:
                 binds["writer"] = self.writer
             got = self.src.query(f"SELECT COUNT(*) AS cnt FROM {name} WHERE {where}", binds) if self.src else []
             if not got:
-                out.append({"table": str(t).upper(), "rows": None, "error": self.src.reason if self.src else "no connection"})
+                out.append({"table": table.upper(), "rows": None, "error": self.src.reason if self.src else "no connection"})
                 continue
-            row = {"table": str(t).upper(), "rows": int(got[0].get("cnt") or 0)}
+            row = {"table": table.upper(), "rows": int(got[0].get("cnt") or 0), "date_column": date_col}
             if self.mode == "on_or_after":
                 tot = self.src.query(f"SELECT COUNT(*) AS cnt FROM {name}", {})
                 row["total"] = int(tot[0].get("cnt") or 0) if tot else None

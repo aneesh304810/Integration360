@@ -68,7 +68,7 @@ def test_gateway_reader_and_stats(sources):
 def test_schema_registry_drift(sources):
     from integration360.adapters import drift
     cs = {c["interface"]: c for c in sources.registry.contracts()}
-    assert len(cs) == 38 and sum(len(c["columns"]) for c in cs.values()) == 1628
+    assert len(cs) == 44 and sum(len(c["columns"]) for c in cs.values()) == 1628 + 4 + 2 + 9 + 30 + 85 + 26 + 6 + 23
     assert sum(1 for c in cs.values() if c["allow_zero_rows"]) == 17
     # the first end-to-end run's finding: RAW_ACCOUNTS without the two columns the vendor added
     d = drift(cs["ACCOUNTS"], cs["ACCOUNTS"]["columns"][:-2] + ["LEGACY_FLAG"])

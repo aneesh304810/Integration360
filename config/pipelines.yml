@@ -7,6 +7,7 @@
 # (one ingestion DAG with mapped tasks per file), and each is judged on its own interfaces.
 # intermediate: stage 2's INT_* tables (incremental merge, one BUSINESS_DATE per row, no DQ columns) counted
 # per business date over the staging connection as `merged`; prefixed with I360_STAGING_SCHEMA, or OWNER.TABLE.
+# A table whose date column is not BUSINESS_DATE names it after @ (int_bbh_entity_star@UPD_DATE).
 # marts: the target tables (stage 3) counted per business date over the target connection, written
 # TABLE (prefixed with I360_TARGET_SCHEMA) or OWNER.TABLE; empty = no mart count for that pipeline.
 timezone: America/New_York
@@ -16,7 +17,7 @@ pipelines:
     name: End-of-day positions
     channel: file
     domain: Accounting
-    interfaces: [EOD_POSITIONS, EODPOSVALAGGR]
+    interfaces: [EOD_POSITIONS, EODPOSVALAGGR, EODCHANGEDPOSITIONS, EODPOSITIONSSUPPLEMENTAL, FXFORWARD]
     staging: [stg_eod_positions]
     intermediate: [int_position]
     marts: [POSITION]      # the holding mart the positions land in; prefixed with I360_TARGET_SCHEMA, or write OWNER.TABLE
@@ -42,9 +43,12 @@ pipelines:
     name: Accounts and clients
     channel: file
     domain: Non-accounting
-    interfaces: [ACCOUNTS, ACCOUNTOPTIONALFIELDS, CLIENTS, CLIENTACCOUNTLINK, CONTACTDETAILS, RELATIONSHIPS]
-    staging: [stg_account, stg_account_optional_field, stg_portfolio]
-    intermediate: [int_account, int_account_optional_field, int_client, int_client_account_linkage, int_address_contact_details, int_email_contact_details]
+    interfaces: [ACCOUNTS, ACCOUNTOPTIONALFIELDS, ACCOUNTSUPPLEMENTAL, PORTFOLIO, CLIENTS, CLIENTACCOUNTLINK, CONTACTDETAILS, RELATIONSHIPS]
+    staging: [stg_account, stg_account_optional_field, stg_portfolio, stg_client, stg_client_account_linkage, stg_client_tax_type_identification,
+              stg_address_contact_details, stg_email_contact_details, stg_phone_contact_details, stg_party_relationship]
+    intermediate: [int_account, int_account_optional_field, int_account_ud, int_client, int_client_account_linkage, int_client_tax_type_identification,
+                   int_address_contact_details, int_email_contact_details,
+                   int_bbh_entity_star@UPD_DATE, int_bbh_entity_hist_star@EFFECTIVE_DATE]   # the entity stars carry no BUSINESS_DATE: their own date column
     sla: "06:00"
   - id: file-ca
     dag_id: swp_corporate_actions
@@ -71,14 +75,15 @@ pipelines:
     domain: Accounting
     interfaces: [TRANSACTIONHEADER, TRANSACTIONDETAIL, TRANSACTIONHEADERUPD, TRANSACTIONDETAILUPD]
     staging: [stg_transaction_header, stg_transaction_detail]
+    intermediate: [int_bbh_open_trade_star@EFFECTIVE_DATE, int_accrued_interest@EFFECTIVE_DATE]
     sla: "06:45"
   - id: file-ref
     dag_id: swp_reference_processing
     name: Instruments and reference data
     channel: file
     domain: Non-accounting
-    interfaces: [REFERENCE, ASSETS, ASSETINVCLAS, ASSETOPTFIELDS, INTERESTRATETYPES]
-    staging: [stg_reference, stg_asset, stg_interest_rate]
+    interfaces: [REFERENCE, ASSETS, ASSETINVCLAS, ASSETOPTFIELDS, INTERESTRATETYPES, FUNDCUTOFF]
+    staging: [stg_reference, stg_asset, stg_asset_investment_class, stg_interest_rate]
     intermediate: [int_asset, int_asset_investment_class]
     sla: "06:00"
   - id: file-model
@@ -87,7 +92,7 @@ pipelines:
     channel: file
     domain: Non-accounting
     interfaces: [MODELALLOC, MODELSINTEXT, PORTFOLIOGROUPS, PORTFOLIOPERFORMANCE]
-    staging: []
+    staging: [stg_portfolio_group, stg_portfolio_group_members]
     sla: "06:30"
   - id: file-stmt
     dag_id: swp_statements_processing

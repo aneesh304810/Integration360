@@ -156,3 +156,51 @@ def test_intermediate_tables_are_counted_over_the_staging_connection_as_merged()
     by_id = {p.id: p for p in settings().pipelines}
     assert by_id["file-pos"].intermediate == ("int_position",) and by_id["file-taxlot"].intermediate == ("int_taxlot",)
     assert "int_account" in by_id["file-acct"].intermediate and "int_asset" in by_id["file-ref"].intermediate
+
+
+def test_date_control_reads_the_hub_columns_and_a_trigger_timestamp_counts_as_triggered():
+    """DATE_CONTROL as the hub has it: STATUS, SLA_CUTOFF_TS, TRIGGER_TS, COMPLETE_TS and the two DAG run ids."""
+    from datetime import datetime
+    from integration360.adapters import FakeSource, OracleControlReader
+    from integration360.engine.gate import evaluate
+    row = {"business_date": "2026-12-16", "status": "PENDING", "sla_cutoff_ts": datetime(2026, 12, 17, 7, 0), "trigger_ts": datetime(2026, 12, 17, 4, 20), "complete_ts": None,
+           "ingestion_dag_run_id": "scheduled__2026-12-17T04:00:00", "transformation_dag_run_id": None}
+    rdr = OracleControlReader(FakeSource({"DATE_CONTROL": [row]}))
+    dc = rdr.date_control("2026-12-16")
+    assert dc["status"] == "PENDING" and dc["triggered_at"] == row["trigger_ts"] and dc["sla_cutoff"] == row["sla_cutoff_ts"] and dc["ingestion_run_id"].startswith("scheduled__")
+    assert dc["closed_at"] is None and dc["completed_at"] is None
+    reset_settings()
+    g = evaluate(settings(), "2026-12-16", [], [], [], [], dc)
+    assert g["triggered"] is True and g["date_control_detail"]["sla_cutoff"] == "2026-12-17T07:00:00" and g["date_control_detail"]["ingestion_run_id"].startswith("scheduled__")
+    assert evaluate(settings(), "2026-12-16", [], [], [], [], {"status": "PENDING"})["triggered"] is False
+    assert evaluate(settings(), "2026-12-16", [], [], [], [], None)["date_control_detail"] is None
+
+
+def test_a_table_may_name_its_own_date_column():
+    seen = []
+    class Rec:
+        available = True; reason = ""
+        def query(self, sql, binds=None):
+            seen.append(sql); return [{"cnt": 5}]
+    rdr = TargetReader(Rec(), "STG_OWNER", "BUSINESS_DATE")
+    out = rdr.counts(["int_account", "int_bbh_entity_star@UPD_DATE", "OTHER.int_open_trade@EFFECTIVE_DATE"], "2026-12-16")
+    assert [o["date_column"] for o in out] == ["BUSINESS_DATE", "UPD_DATE", "EFFECTIVE_DATE"] and out[1]["table"] == "INT_BBH_ENTITY_STAR"
+    assert "TRUNC(BUSINESS_DATE)" in seen[0] and "STG_OWNER.INT_BBH_ENTITY_STAR" in seen[1] and "TRUNC(UPD_DATE)" in seen[1] and "OTHER.INT_OPEN_TRADE" in seen[2] and "TRUNC(EFFECTIVE_DATE)" in seen[2]
+    assert rdr.counts(["int_x@bad col"], "2026-12-16")[0]["error"] == "bad identifier"
+
+
+def test_registry_and_pipelines_carry_the_interfaces_the_raw_layer_has():
+    import yaml
+    reg = {c["interface"]: c for c in yaml.safe_load(open("config/schema_registry.yml"))["contracts"]}
+    assert len(reg) == 44
+    for iface, raw, n in (("ACCOUNTSUPPLEMENTAL", "RAW_ACCOUNT_SUPPLEMENTAL", 9), ("PORTFOLIO", "RAW_PORTFOLIO", 30), ("EODCHANGEDPOSITIONS", "RAW_EOD_CHANGED_POSITION", 85),
+                          ("EODPOSITIONSSUPPLEMENTAL", "RAW_EOD_POSITION_SUPPLIMENTAL", 26), ("FUNDCUTOFF", "RAW_FUND_CUTOFF_TIMES", 6), ("FXFORWARD", "RAW_FX_FORWARD_POSITION", 23)):
+        assert reg[iface]["raw_table"] == raw and len(reg[iface]["columns"]) == n and "BUSINESS_DATE" not in reg[iface]["columns"]
+    assert reg["CLIENTS"]["version"] == 2 and "CLIENT_AML_RISK_RATING" in reg["CLIENTS"]["columns"] and len(reg["CLIENTS"]["columns"]) == 109
+    assert reg["EOD_POSITIONS"]["version"] == 2 and len(reg["EOD_POSITIONS"]["columns"]) == 85 and len(reg["ACCOUNTS"]["columns"]) == 153
+    reset_settings()
+    by = {p.id: p for p in settings().pipelines}
+    assert "FXFORWARD" in by["file-pos"].interfaces and "PORTFOLIO" in by["file-acct"].interfaces and "FUNDCUTOFF" in by["file-ref"].interfaces
+    assert "stg_phone_contact_details" in by["file-acct"].staging and "int_bbh_entity_star@UPD_DATE" in by["file-acct"].intermediate
+    claimed = [i for p in settings().pipelines for i in p.interfaces]
+    assert len(claimed) == len(set(claimed)) and set(claimed) <= set(reg)

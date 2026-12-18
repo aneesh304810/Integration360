@@ -51,11 +51,11 @@ def validate(s: Settings | None = None) -> list[str]:
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", m):
                 problems.append(f"{where}: staging model '{m}' is not an identifier")
         for m in p.marts:
-            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?", m):
-                problems.append(f"{where}: mart '{m}' is not an identifier (TABLE or OWNER.TABLE)")
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?(@[A-Za-z_][A-Za-z0-9_]*)?", m):
+                problems.append(f"{where}: mart '{m}' is not an identifier (TABLE or OWNER.TABLE, optionally @DATE_COLUMN)")
         for m in p.intermediate:
-            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?", m):
-                problems.append(f"{where}: intermediate table '{m}' is not an identifier (TABLE or OWNER.TABLE)")
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?(@[A-Za-z_][A-Za-z0-9_]*)?", m):
+                problems.append(f"{where}: intermediate table '{m}' is not an identifier (TABLE or OWNER.TABLE, optionally @DATE_COLUMN)")
     for i, owners in claimed.items():
         if len(owners) > 1:
             problems.append(f"interface {i} is claimed by more than one pipeline: {', '.join(owners)}")

@@ -66,11 +66,16 @@ class OracleControlReader:
             t = qualified("date_control")
         except ValueError:
             return None
-        rows = self.src.query(f"SELECT BUSINESS_DATE, STATUS, CLOSED_AT FROM {t} WHERE BUSINESS_DATE = TO_DATE(:bd, 'YYYY-MM-DD')", {"bd": business_date})
+        rows = self.src.query(f"SELECT BUSINESS_DATE, STATUS, SLA_CUTOFF_TS, TRIGGER_TS, COMPLETE_TS, INGESTION_DAG_RUN_ID, TRANSFORMATION_DAG_RUN_ID "
+                              f"FROM {t} WHERE BUSINESS_DATE = TO_DATE(:bd, 'YYYY-MM-DD')", {"bd": business_date})
         if not rows:
             return None
         r = rows[0]
-        return {"business_date": business_date, "status": str(r.get("status") or "").upper(), "closed_at": r.get("closed_at")}
+        # the hub's date control: STATUS (PENDING by default), the SLA cut-off for the date, when the transformation was triggered,
+        # when the date completed, and the two DAG runs that owned it. closed_at is kept as the name the engine already uses.
+        return {"business_date": business_date, "status": str(r.get("status") or "").upper(), "closed_at": r.get("complete_ts") or r.get("closed_at"),
+                "sla_cutoff": r.get("sla_cutoff_ts"), "triggered_at": r.get("trigger_ts"), "completed_at": r.get("complete_ts"),
+                "ingestion_run_id": r.get("ingestion_dag_run_id"), "transformation_run_id": r.get("transformation_dag_run_id")}
 
     def raw_columns(self, table: str) -> list[str]:
         """Business columns of a RAW table, in order, without the loader's stamps."""
