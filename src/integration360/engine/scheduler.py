@@ -10,7 +10,8 @@ from datetime import datetime, timedelta, timezone
 
 from ..adapters import Sources
 from ..config import settings
-from .observe import business_dates, observe, pull
+from .collect import collect
+from .observe import business_dates
 
 log = logging.getLogger("integration360.scheduler")
 
@@ -37,16 +38,16 @@ class Scheduler:
     def cycle(self) -> dict:
         since = self.last_since
         self.last_since = datetime.now(timezone.utc)
-        pulled = pull(self.src, since)
-        res = observe(self.src, business_dates(back=1))
+        res = collect(self.src, business_dates(back=1), since, mode="cycle", requested_by="scheduler")
+        pulled = res.get("pulled_json") or {}
         purged = None
         today = datetime.now(timezone.utc).date().isoformat()
         if self.last_purge != today:
             from ..store.retention import purge
             purged = purge()
             self.last_purge = today
-        self.last_cycle = {"pulled": pulled, "verdicts": len(res["verdicts"]), "gaps": len(res["gaps"]), "alerts_raised": len(res["alerts_raised"]), "at": res["computed_at"],
-                           "purged": purged}
+        self.last_cycle = {"pulled": pulled, "verdicts": res.get("verdicts") or 0, "gaps": res.get("gaps") or 0, "status": res["status"], "collection_id": res["collection_id"],
+                           "at": (res.get("ended_at") or datetime.now(timezone.utc)).isoformat(), "purged": purged}
         return self.last_cycle
 
     def _loop(self) -> None:

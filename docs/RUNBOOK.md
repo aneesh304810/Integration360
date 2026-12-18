@@ -411,3 +411,35 @@ reader as connected.
 - No filled manifest, `.env`, or secret in a commit.
 - The reader is read-only; the service never writes to the control or staging schema. It writes only to its own schema.
 - The image tag names a commit; `latest` only in RD.
+
+
+## Part 5. Fill the store: the initial load and the nightly collection
+
+The service observes what the connectors show it, but only when something asks. Two things ask, both recorded in the collection ledger:
+
+1. **Initial load, once.** From the laptop that has the connectors configured, or from a one-off Job in the namespace:
+
+   ```bash
+   integration360 collect --since-days 60 --mode initial
+   ```
+
+   Sixty business dates back, one observation per date, the pull window the same. It prints one line per collection:
+   `succeeded col_... dates=61 verdicts=... gaps=...`, or `failed` with the step and the (redacted) reason. The board's dashboard shows
+   "COLLECTED · initial by cli" when it is done.
+
+2. **Nightly, by Airflow.** Copy `integration/airflow/integration360_collect_dag.py` into the DAGs folder (the same git-synced folder the
+   hub's DAGs live in) and set three Airflow Variables: `I360_API_URL` (the service, by its in-cluster name and port), and either
+   `I360_WEBHOOK_SECRET` or `I360_INGEST_TOKEN`, matching the service's. The DAG runs at 12:00 UTC on weekdays (`I360_COLLECT_CRON` to
+   change it): `plan` picks today and yesterday, `collect_date` posts one date each, `verify` reads the ledger and fails the run if the
+   service is in live fallback. To backfill from Airflow instead of the laptop, trigger the DAG with conf `{"since_days": 60, "mode": "initial"}`.
+
+What to expect on the pages:
+
+| Ledger state | Dashboard | Run page for an uncollected date |
+|---|---|---|
+| last collection succeeded | one quiet line: who collected, when, how many verdicts and dates | the stored verdict, as usual |
+| nothing collected yet, last one failed or partial, or older than 30 hours | amber banner "Reading the connectors live", with the failed step and reason | "Live from the connectors": the Airflow run and tasks, the registry rows, held rows and counts read at that moment, marked NOT COLLECTED |
+
+A failed `collect_date` task: open its log, which has the service's one-line reason (a connector down, a schema the account cannot read),
+fix that in Admin or with the DBA, then clear the failed task; only that date is collected again. Nothing from a live read is kept, so once the
+date is collected the page switches to the stored verdict by itself.

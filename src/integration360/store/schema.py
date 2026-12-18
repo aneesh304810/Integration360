@@ -185,6 +185,25 @@ int360_rollup_daily = Table(
 )
 
 # ST-3 int360_alert_log: what the alert evaluator raised, and where it was sent.
+i360_collection = Table(
+    "i360_collection", metadata,
+    Column("collection_id", String(60), primary_key=True),
+    Column("mode", String(20), nullable=False),            # initial | scheduled | manual | cycle
+    Column("requested_by", String(60)),                    # airflow | scheduler | api | cli
+    Column("dates_json", Text),                            # the business dates observed
+    Column("since", DateTime),                             # the pull window's start
+    Column("started_at", DateTime, nullable=False),
+    Column("ended_at", DateTime),
+    Column("status", String(12), nullable=False),          # running | succeeded | partial | failed
+    Column("pulled_json", Text),                           # {airflow_events, dbt_runs, manifests, ...}
+    Column("sources_json", Text),                          # {source: {available, reason}} at the time
+    Column("verdicts", Integer),
+    Column("gaps", Integer),
+    Column("error", String(1000)),                         # redacted; the failing step and the exception class
+    Column("failed_step", String(60)),
+    Index("ix_i360_collection_started", "started_at"),
+)
+
 int360_alert_log = Table(
     "int360_alert_log", metadata,
     Column("alert_key", String(300), primary_key=True),    # kind:dag_id:business_date[:what]

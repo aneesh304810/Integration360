@@ -83,6 +83,29 @@ marts, and its `derivation` lists the column's own expression at each step
 Manifests arrive from the artifacts volume on each pull, or from the
 post-run script with `--lineage`. Needs the `lineage` extra (sqlglot).
 
+## Filling the store: the collection DAG, and the live fallback
+
+Two ways fill the store, both through the same collection ledger (`i360_collection`):
+
+- **`integration360_collect`**, the Airflow DAG in `integration/airflow/integration360_collect_dag.py`. Copy it into the DAGs
+  folder beside the hub's DAGs and set `I360_API_URL` plus the shared secret or token as Airflow Variables (the same ones the
+  callbacks use). Nightly, after the batch window, it collects today and yesterday: one mapped task per business date posts
+  `POST /integration360/collect {dates:[d], mode, requested_by:"airflow"}` and the service pulls Airflow's metadata database (or
+  REST), the dbt artifacts and the Oracle control, stage 2 and target schemas, observes the date and writes the ledger row. For
+  the **initial load**, trigger it with conf `{"since_days": 60, "mode": "initial"}`: every business date in the window, one task
+  each, so a rerun ("clear failed") picks up only the dates that failed. The same from a laptop: `integration360 collect --since-days 60 --mode initial`.
+- **the in-process cycle** (`I360_OBSERVE_EVERY_S`), which now writes the same ledger row with mode `cycle`. Set it to 0 when
+  the DAG is the collector, or keep both: the ledger shows which one last filled the store.
+
+`GET /integration360/collection` is the ledger: the recent collections, each with its dates, what was pulled, how many verdicts,
+and when it failed, at which step and why (redacted). It also says `live_fallback`: true when nothing has been collected yet,
+the last collection failed or was partial, or it ended more than thirty hours ago (three cycles when the in-process scheduler
+is on). While that is true the board and CP 360 say so, and a run page for a date the store does not have reads the connectors
+directly, `GET /integration360/live/{dag_id}?date=`: the Airflow run and tasks, the file registry rows for the pipeline's
+interfaces, the held rows per staging model, the stage 2 and target counts, and one status word. Nothing from a live read is
+stored; the ledger stopping is itself the signal, so the DAG failing, or the service being down, turns the fallback on with no
+extra wiring. The DAG's `verify` task fails the run while the ledger says fallback, so Airflow's own alerting sees it too.
+
 ## The DAG as deployed
 
 `GET /integration360/dag/{dag}?date=YYYYMMDD` reads the DAG Airflow actually

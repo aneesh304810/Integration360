@@ -16,6 +16,10 @@ def main(argv=None) -> int:
     ob.add_argument("--date", help="YYYY-MM-DD (default: today and yesterday)"); ob.add_argument("--back", type=int, default=1); ob.add_argument("--no-alerts", action="store_true")
     pl = sub.add_parser("pull", help="pull Airflow runs and dbt artifacts since N minutes ago")
     pl.add_argument("--since-minutes", type=int, default=30)
+    co = sub.add_parser("collect", help="run one collection (pull, then observe the dates) and write the ledger row; the initial load from a laptop or a Job")
+    co.add_argument("--dates", default="", help="comma-separated YYYY-MM-DD; default today and yesterday")
+    co.add_argument("--since-days", type=int, default=0, help="observe this many business days back instead of --dates")
+    co.add_argument("--mode", default="manual", help="initial | scheduled | manual")
     sub.add_parser("sources", help="which sources are connected")
     sub.add_parser("validate", help="check pipelines.yml, schema_registry.yml, taxonomy.yml and rules.yml against each other")
     sub.add_parser("purge", help="apply the retention rules now and report what was deleted")
@@ -160,6 +164,16 @@ def main(argv=None) -> int:
         from .engine.observe import pull
         print(json.dumps(pull(src, datetime.now(timezone.utc) - timedelta(minutes=a.since_minutes))))
         return 0
+    if a.cmd == "collect":
+        from datetime import datetime, timedelta, timezone
+        from .engine.collect import collect
+        from .engine.observe import business_dates
+        now = datetime.now(timezone.utc)
+        dates = [d.strip() for d in a.dates.split(",") if d.strip()] or business_dates(now.date(), back=max(a.since_days, 1) if a.since_days else 1)
+        res = collect(src, dates, now - timedelta(days=(a.since_days or 2) + 1), mode=a.mode, requested_by="cli", now=now)
+        print(f"{res['status']:9} {res['collection_id']}  dates={len(dates)}  verdicts={res.get('verdicts') or 0}  gaps={res.get('gaps') or 0}" + (f"  error={res.get('error')}" if res.get("error") else ""))
+        return 0 if res["status"] == "succeeded" else 1
+
     if a.cmd == "sources":
         print(json.dumps(src.status(), indent=1))
         return 0

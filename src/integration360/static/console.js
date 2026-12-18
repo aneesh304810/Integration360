@@ -127,6 +127,10 @@
       '<form class="search" id="sf"><input id="sq" type="search" value="' + esc(q.q || "") + '" placeholder="Search a pipeline, DAG, rule, error code, column, file, business date"><button type="submit">Search</button></form>' +
       '<div class="seg">' + ["day", "week", "month"].map(function (pp) { return '<button aria-pressed="' + (period === pp) + '" data-set="period" data-val="' + pp + '">' + pp[0].toUpperCase() + pp.slice(1) + "</button>"; }).join("") + "</div>" +
       '<div class="nav"><button data-shift="-1" aria-label="earlier">‹</button><span>' + esc(label) + '</span><button data-shift="1" aria-label="later">›</button></div></div>';
+    // the collection ledger: when the store was last filled, or that the pages read the connectors live while the collection is behind
+    var col = S.collection;
+    if (col && col.live_fallback) h += '<div class="panel" style="margin-top:10px;padding:9px 14px;border-left:4px solid var(--amber);font-size:12.5px"><b style="color:#9a6a0e">Reading the connectors live.</b> <span style="color:var(--mute)">' + esc(col.reason || "") + '. Run pages for dates the store does not have are read straight from Airflow and the Oracle schemas' + (col.latest && col.latest.requested_by === "airflow" && col.latest.status === "failed" ? "; clear the failed collect_date task in the integration360_collect DAG to fill them in" : "") + ".</span></div>";
+    else if (col && col.latest) h += '<div class="u" style="margin-top:8px;font-size:11.5px;color:var(--mute)"><span class="chip" style="margin-right:6px">COLLECTED</span>last collection ' + esc(col.latest.mode + (col.latest.requested_by ? " by " + col.latest.requested_by : "")) + " ended " + esc(String(col.latest.ended_at || "").replace("T", " ").slice(0, 16)) + (col.latest.verdicts != null ? " · " + col.latest.verdicts + " verdicts" : "") + (col.latest.dates && col.latest.dates.length ? " · " + col.latest.dates.length + " business date" + (col.latest.dates.length > 1 ? "s" : "") : "") + "</div>";
     if (q.q) h += '<div class="panel results" id="results"><div class="hd"><b>Results for "' + esc(q.q) + '"</b><span>searching…</span></div></div>';
     h += '<div class="pills"><span class="lab">Channel</span>' + pill(!q.ch, "All", "ch", "") + CH_ORDER.map(function (c) { return pill(q.ch === c, CH[c], "ch", c); }).join("") +
       '<span class="vr"></span><span class="lab">Domain</span>' + pill(!q.dom, "All", "dom", "") + pill(q.dom === "Accounting", "Accounting", "dom", "Accounting") + pill(q.dom === "Non-accounting", "Non-accounting", "dom", "Non-accounting") + "</div>";
@@ -285,6 +289,6 @@
   window.addEventListener("hashchange", render);
 
   render();
-  Promise.all([get("/history?days=44").catch(function () { return null; }), get("/alerts").catch(function () { return null; })]).then(function (res) { S.hist = res[0]; S.alerts = res[1]; render(); });
+  Promise.all([get("/history?days=44").catch(function () { return null; }), get("/alerts").catch(function () { return null; }), get("/collection").catch(function () { return null; })]).then(function (res) { S.hist = res[0]; S.alerts = res[1]; S.collection = res[2]; render(); });
   setInterval(function () { get("/history?days=44").then(function (h) { S.hist = h; render(); }).catch(function () {}); }, 60000);
 })();

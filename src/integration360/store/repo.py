@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import Table, and_, or_, select
 
 from . import db
-from .schema import i360_event, i360_lineage_edge, i360_lineage_manifest, i360_lineage_node, i360_note, i360_run, i360_task, i360_test, int360_alert_log, int360_rollup_daily, int360_saved_view, int360_verdict_snapshot
+from .schema import i360_collection, i360_event, i360_lineage_edge, i360_lineage_manifest, i360_lineage_node, i360_note, i360_run, i360_task, i360_test, int360_alert_log, int360_rollup_daily, int360_saved_view, int360_verdict_snapshot
 
 
 def _rows(res) -> list[dict]:
@@ -183,6 +183,26 @@ def notes(dag_id: str | None = None, days: int | None = None) -> list[dict]:
 
 
 # ---------------------------------------------------------------- verdicts (ST-1), rollups (ST-2)
+def save_collection(row: dict) -> None:
+    r = dict(row)
+    for k in ("dates_json", "pulled_json", "sources_json"):
+        if isinstance(r.get(k), (dict, list)):
+            r[k] = json.dumps(r[k], default=str)
+    upsert(i360_collection, "collection_id", r)
+
+
+def collections(limit: int = 20) -> list[dict]:
+    with db.engine().connect() as c:
+        rows = _rows(c.execute(select(i360_collection).order_by(i360_collection.c.started_at.desc()).limit(limit)))
+    for r in rows:
+        for k, name in (("dates_json", "dates"), ("pulled_json", "pulled"), ("sources_json", "sources")):
+            try:
+                r[name] = json.loads(r.pop(k) or ("[]" if name == "dates" else "{}"))
+            except ValueError:
+                r[name] = [] if name == "dates" else {}
+    return rows
+
+
 def save_verdict(v: dict) -> None:
     row = {**v, "verdict_key": f"{v['dag_id']}:{v['business_date']}"[:260], "computed_at": db.now()}
     if isinstance(row.get("detail_json"), (dict, list)):

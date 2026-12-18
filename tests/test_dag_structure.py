@@ -14,7 +14,7 @@ def _airflow2_payload():
             {"task_id": "process_file", "_task_type": "PythonOperator", "_downstream_task_ids": ["completeness_and_sla"], "expand_input": {"__type": "dict", "__var": {"work_item": {"__type": "xcom_ref", "__var": {"task_id": "discover_work_items"}}}}},
             {"task_id": "completeness_and_sla", "_task_type": "BranchPythonOperator", "_downstream_task_ids": ["dbt_build", "notify"]},
             {"task_id": "dbt_build", "_task_type": "BashOperator", "_downstream_task_ids": ["notify"],
-             "bash_command": "cd /work && dbt build --select tag:stg+ --target enrich --vars '{\"business_date\": \"{{ ds_nodash }}\"}'", "doc_md": "See host-a.example.internal for the profile."},
+             "bash_command": "cd /work && dbt build --select tag:stg+ --target enrich --vars '{\"business_date\": \"{{ ds_nodash }}\"}'", "doc_md": "See host-a.example.corp for the profile."},
             {"task_id": "notify", "_task_type": "EmptyOperator", "_downstream_task_ids": []},
         ]}}
 
@@ -29,7 +29,7 @@ def test_parse_serialized_dag_handles_wrappers_compression_levels_and_selectors(
     assert by["completeness_and_sla"]["downstream"] == ["dbt_build", "notify"]
     assert ["discover_work_items", "process_file"] in st["edges"] and len(st["edges"]) == 5
     # the hostname in the doc is redacted, nothing of the command survives
-    assert "example.internal" not in json.dumps(st) and "/work" not in json.dumps(st)
+    assert "example.corp" not in json.dumps(st) and "/work" not in json.dumps(st)
     # the same text uncompressed, and nonsense
     assert parse_serialized_dag(json.dumps(_airflow2_payload()), "x")["levels"] == 5
     assert parse_serialized_dag("not json", "x") is None and parse_serialized_dag(None, "x") is None
