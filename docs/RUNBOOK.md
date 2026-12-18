@@ -256,7 +256,7 @@ the settings already keep them apart.
 | 1. Store: the Integration 360 hub database | the service's own tables `i360_*`, `int360_*`; where you run the store DDL | `I360_STORE_URL` (user, password, host and service inside the URL) | owns and writes |
 | 2. Control: stage 1 | `FILE_SCHEMA_CONFIG`, `FILE_REGISTRY`, `DATE_CONTROL`, the channel tables, the `RAW_*` tables | `I360_ORACLE_DSN`, `I360_ORACLE_USER`, `I360_ORACLE_PASSWORD`; owners `I360_ORACLE_SCHEMA`, `I360_RAW_SCHEMA` | SELECT only |
 | 3. Stage 2 | the `STG_*` views with `DQ_STATUS_CD` and `DQ_FAIL_REASON_CDS` (held rows), and the `INT_*` tables: incremental merge, one `BUSINESS_DATE` per row, no DQ columns (rows merged) | `I360_STAGING_DSN`, `I360_STAGING_USER`, `I360_STAGING_PASSWORD`; owner `I360_STAGING_SCHEMA`; the `INT_*` tables per pipeline in `pipelines.yml` under `intermediate:`; empty = the control connection | SELECT only |
-| 4. Target: stage 3 | the marts, counted per business date as `landed` | `I360_TARGET_DSN`, `I360_TARGET_USER`, `I360_TARGET_PASSWORD`; owner `I360_TARGET_SCHEMA`; the tables per pipeline in `pipelines.yml` under `marts:`; empty = mart counts off | SELECT only |
+| 4. Target: stage 3 | current-state tables and views keyed by `UPD_DATE` and `UPD_USER`, with no business date; `landed` is the rows updated on or after the business date, by the loading user when `I360_TARGET_WRITER` is set, with the table's total beside | `I360_TARGET_DSN`, `I360_TARGET_USER`, `I360_TARGET_PASSWORD`; owner `I360_TARGET_SCHEMA`; the loading user id `I360_TARGET_WRITER`; the tables per pipeline in `pipelines.yml` under `marts:`; empty = mart counts off | SELECT only |
 
 When stage 2 is on another database than control, the bad-rows page reads the
 failed keys from the `STG_*` view and the RAW columns from control, and joins
@@ -266,8 +266,10 @@ the same database and user, the join stays in SQL.
 The reconciliation row for a pipeline then reads, left to right: promised (the
 trailer), loaded (`RAW_ROW_COUNT`), staged and held (the `STG_*` view), passed
 (staged minus held), merged (the `INT_*` tables for the date) and landed (the
-marts for the date). Merged below passed is rows the merge dropped; landed below
-merged is rows the marts did not take.
+marts' rows updated since the date, with the marts' total beside). Merged below
+passed is rows the merge dropped. Landed is not expected to equal merged: a
+current-state merge updates only the rows that changed, so landed is the day's
+change and the total is the state.
 
 With `integration360 admin`, the connectors are `store`, `oracle` (control),
 `staging` and `target`, in that order; each is tested on the spot. In OpenShift
@@ -345,6 +347,8 @@ do not create a duplicate: set the matching `I360_T_*` variable instead.
 | `I360_RAW_SCHEMA` | the RAW owner, the prefix on every `RAW_*` table; empty means the control schema |
 | `I360_TARGET_DSN`, `I360_TARGET_USER`, `I360_TARGET_PASSWORD` | the database holding the marts |
 | `I360_TARGET_SCHEMA` | the mart owner, the prefix on marts named without one |
+| `I360_TARGET_WRITER` | the user id the loads write as in the target (`UPD_USER`); with it set, only that user's rows count as landed. A user id, so it lives in the environment or the Secret, never in a file |
+| `intermediate` and `target` in `rules.yml` | each layer's date column and how it is compared: stage 2 `BUSINESS_DATE` equals the date; stage 3 `UPD_DATE` on or after the date, with `UPD_USER` as the writer column |
 
 The schema names themselves are entered with `integration360 admin` (the Oracle connector asks for all three) or put in the ConfigMap; they are never written into the repository.
 
