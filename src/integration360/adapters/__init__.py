@@ -59,6 +59,15 @@ class Sources:
         self.splunk = splunk or SplunkReader(s.splunk_url, s.splunk_token, s.splunk_index, s.splunk_sourcetypes, s.splunk_search)
         self.source = source
 
+    def dag_structure(self, dag_id: str) -> dict | None:
+        """The deployed DAG's shape: the metadata database's serialised DAG first, the REST API second."""
+        for rdr in (self.airflow, getattr(self.airflow, "rest", None)):
+            if rdr is not None and getattr(rdr, "available", False) and hasattr(rdr, "structure"):
+                st = rdr.structure(dag_id)
+                if st:
+                    return st
+        return None
+
     def status(self) -> dict:
         """Which sources are connected, for /health and the estate board."""
         return {

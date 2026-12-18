@@ -133,6 +133,10 @@ def airflow_transport(dags: dict) -> httpx.MockTransport:
         parts = p.split("/")
         if p.endswith("/dagRuns"):
             return httpx.Response(200, json={"dag_runs": dags.get(parts[-2], {}).get("runs", [])})
+        if p.endswith("/tasks") and parts[-3] == "dags":
+            return httpx.Response(200, json={"tasks": dags.get(parts[-2], {}).get("structure", [])})
+        if parts[-2] == "dags" and parts[-1] in dags:
+            return httpx.Response(200, json={"dag_id": parts[-1], "timetable_summary": "0 4 * * 1-5", "doc_md": dags[parts[-1]].get("doc", "")})
         if p.endswith("/taskInstances"):
             dag, rid = parts[-4], parts[-2]
             return httpx.Response(200, json={"task_instances": dags.get(dag, {}).get("tasks", {}).get(rid, [])})
@@ -156,9 +160,15 @@ def airflow_dags():
                 ti("process_file", "success", f"{BD}T04:00:10+00:00", f"{BD}T04:13:00+00:00", map_index=1),
                 ti("completeness_and_sla", "success", f"{BD}T04:19:05+00:00", f"{BD}T04:19:07+00:00"),
                 ti("dbt_build", "success", f"{BD}T04:19:10+00:00", f"{BD}T04:31:00+00:00")]
+    def task(tid, cls, down, **kw):
+        return {"task_id": tid, "class_ref": {"class_name": cls}, "downstream_task_ids": down, **kw}
+    shape = [task("discover_work_items", "PythonOperator", ["process_file"]), task("process_file", "PythonOperator", ["completeness_and_sla"]),
+             task("completeness_and_sla", "PythonOperator", ["dbt_build"]),
+             task("dbt_build", "BashOperator", [], bash_command="dbt build --select tag:stg+ --vars '{business_date: {{ ds_nodash }}}'", doc_md="Builds staging and everything after it.")]
     return {
-        "swp_positions_processing": {"runs": [run("swp_positions_processing", "success", f"{BD}T04:00:00+00:00", f"{BD}T04:31:00+00:00")], "tasks": {rid: ok_tasks}, "logs": {}},
-        "swp_cash_processing": {"runs": [run("swp_cash_processing", "failed", f"{BD}T04:30:00+00:00", f"{BD}T04:31:40+00:00")],
+        "swp_positions_processing": {"runs": [run("swp_positions_processing", "success", f"{BD}T04:00:00+00:00", f"{BD}T04:31:00+00:00")], "tasks": {rid: ok_tasks}, "logs": {}, "structure": shape,
+                                     "doc": "Positions: files in, RAW, staging, IMDS."},
+        "swp_cash_processing": {"runs": [run("swp_cash_processing", "failed", f"{BD}T04:30:00+00:00", f"{BD}T04:31:40+00:00")], "structure": shape,
                                 "tasks": {rid: [ti("discover_work_items", "success", f"{BD}T04:30:01+00:00", f"{BD}T04:30:04+00:00"),
                                                 ti("process_file", "failed", f"{BD}T04:30:05+00:00", f"{BD}T04:31:40+00:00", try_number=2, map_index=0),
                                                 ti("dbt_build", "upstream_failed", None, None)]},

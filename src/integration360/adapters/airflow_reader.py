@@ -35,6 +35,20 @@ class AirflowReader:
         r.raise_for_status()
         return r.json()
 
+    def structure(self, dag_id: str) -> dict | None:
+        """The DAG and its tasks from the REST API, in the same shape the database reader gives."""
+        from .dag_structure import parse_rest
+        if not self.available:
+            return None
+        try:
+            with self._client() as c:
+                dag = self._get(c, f"/dags/{dag_id}")
+                tasks = self._get(c, f"/dags/{dag_id}/tasks").get("tasks", [])
+        except Exception as e:  # noqa: BLE001
+            self.reason = str(type(e).__name__)
+            return None
+        return parse_rest(dag, tasks, dag_id)
+
     def dag_ids(self, c: httpx.Client) -> list[str]:
         if self.dags:
             return self.dags

@@ -78,8 +78,19 @@ or absent file on every column of that file, and drift on the RAW column the
 contract and the table disagree about. `GET /integration360/lineage/{dag}`
 returns it in the shape CP 360's column-wire drawing reads, and
 `/lineage/{dag}/trace?node=` walks one column up to its file and down to its
-marts. Manifests arrive from the artifacts volume on each pull, or from the
+marts, and its `derivation` lists the column's own expression at each step
+(composed through the model's CTEs, redacted; never the model's whole SQL).
+Manifests arrive from the artifacts volume on each pull, or from the
 post-run script with `--lineage`. Needs the `lineage` extra (sqlglot).
+
+## The DAG as deployed
+
+`GET /integration360/dag/{dag}?date=YYYYMMDD` reads the DAG Airflow actually
+runs: the serialised DAG from the metadata database (or the REST task list),
+with task types, edges, each task's dbt selector and the models it resolves to
+in the latest manifest, laid out in levels, and the run's task states for the
+date folded in. The board's DAG tab and CP 360's About tab and run page draw
+it, so the picture is the deployed code, not the design.
 
 ## The store is the archive
 

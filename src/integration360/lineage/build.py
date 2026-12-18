@@ -101,18 +101,19 @@ def _parse_model(sql: str, dialect: str):
     return tree, exp
 
 
-def _column_edges(sql: str, dialect: str = "oracle") -> tuple[dict, list[str], str | None]:
-    """{output_col: [(source_relation, source_col, kind, transform)]}, the list of output columns in order, or (.., .., why) when unresolved."""
+def _column_edges(sql: str, dialect: str = "oracle") -> tuple[dict, list[str], str | None, dict]:
+    """{output_col: [(source_relation, source_col, kind, transform)]}, the output columns in order, why unresolved (or None), and
+    {output_col: expression text} for the final projection."""
     tree, exp = _parse_model(sql, dialect)
     if tree is None:
-        return {}, [], "does not parse"
+        return {}, [], "does not parse", {}
     # CTEs by name
     ctes: dict[str, object] = {}
     for cte in tree.find_all(exp.CTE):
         ctes[cte.alias_or_name.upper()] = cte.this
     final = tree if isinstance(tree, exp.Select) else tree.find(exp.Select)
     if final is None:
-        return {}, [], "no select"
+        return {}, [], "no select", {}
 
     def sources_of(select) -> dict:
         """alias -> relation name (upper) for the select's FROM and JOINs."""
@@ -127,8 +128,16 @@ def _column_edges(sql: str, dialect: str = "oracle") -> tuple[dict, list[str], s
 
     cache: dict = {}
 
-    def resolve(select, col_name: str, visited: frozenset) -> list[tuple[str, str, str, str]]:
-        """Where column col_name of this select comes from, as (relation, column, kind, transform) tuples."""
+    def _sql(e) -> str:
+        try:
+            return e.sql(dialect=dialect)
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def resolve(select, col_name: str, visited: frozenset) -> list[tuple[str, str, str, str, str]]:
+        """Where column col_name of this select comes from, as (relation, column, kind, transform, expression) tuples. The
+        expression is the column's own derivation composed through the CTEs: an outer NVL(t.x, 0) over an inner UPPER(TRIM(s.X))
+        reads NVL(UPPER(TRIM(s.X)), 0); a plain pass-through keeps the inner expression."""
         key = (id(select), col_name.upper())
         if key in cache:
             return cache[key]
@@ -143,20 +152,27 @@ def _column_edges(sql: str, dialect: str = "oracle") -> tuple[dict, list[str], s
                 continue
             expr = proj.this if isinstance(proj, exp.Alias) else proj
             kind, transform = _classify(expr, exp)
+            text = _sql(expr)
             refs = list(expr.find_all(exp.Column)) if not isinstance(expr, exp.Column) else [expr]
             if not refs:
-                out.append(("", "", "direct", transform))
+                out.append(("", "", "direct", transform, text))
             for c in refs:
                 alias = (c.table or "").upper()
                 rel = srcs.get(alias) if alias else (next(iter(srcs.values())) if len(srcs) == 1 else None)
                 cname = c.name.upper()
                 if rel and rel in ctes and rel not in visited:
-                    for (r2, c2, k2, t2) in resolve(ctes[rel], cname, visited | {rel}):
-                        out.append((r2, c2, kind if kind != "direct" else k2, transform if transform != "1:1" else t2))
+                    for (r2, c2, k2, t2, x2) in resolve(ctes[rel], cname, visited | {rel}):
+                        if isinstance(expr, exp.Column):
+                            composed = x2 or text                                  # pass-through: the inner derivation is the story
+                        elif x2 and len(refs) == 1 and _sql(c) and _sql(c) in text:
+                            composed = text.replace(_sql(c), x2)                   # outer over inner, written as one expression
+                        else:
+                            composed = text
+                        out.append((r2, c2, kind if kind != "direct" else k2, transform if transform != "1:1" else t2, composed[:1000]))
                 elif rel:
-                    out.append((rel, cname, kind, transform))
+                    out.append((rel, cname, kind, transform, text))
                 else:
-                    out.append(("?", cname, kind, transform))
+                    out.append(("?", cname, kind, transform, text))
             break
         else:
             if star:
@@ -166,18 +182,24 @@ def _column_edges(sql: str, dialect: str = "oracle") -> tuple[dict, list[str], s
                     if rel in ctes and rel not in visited:
                         out = resolve(ctes[rel], col_name, visited | {rel})
                     else:
-                        out = [(rel, col_name.upper(), "direct", "1:1")]
+                        out = [(rel, col_name.upper(), "direct", "1:1", "")]
         cache[key] = out
         return out
 
-    outputs = []
+    outputs, exprs = [], {}
     for proj in final.expressions:
         if isinstance(proj, exp.Star) or (isinstance(proj, exp.Column) and isinstance(proj.this, exp.Star)):
             continue
-        outputs.append(proj.alias_or_name.upper())
-    edges = {o: [e for e in resolve(final, o, frozenset()) if e[0] not in ("",)] for o in outputs}
+        name = proj.alias_or_name.upper()
+        outputs.append(name)
+    edges = {o: [e[:4] for e in resolve(final, o, frozenset()) if e[0] not in ("",)] for o in outputs}
+    # the expression per (output column, source column): the composed derivation from resolve
+    for o in outputs:
+        for e in resolve(final, o, frozenset()):
+            if e[0] not in ("",):
+                exprs[(o, e[0], e[1])] = e[4]
     star_final = any(isinstance(p, exp.Star) or (isinstance(p, exp.Column) and isinstance(p.this, exp.Star)) for p in final.expressions)
-    return edges, outputs, ("select * in the final projection" if star_final else None)
+    return edges, outputs, ("select * in the final projection" if star_final else None), exprs
 
 
 def build_from_manifest(manifest: dict, catalog: dict | None = None, dag_id: str = "", dialect: str = "oracle") -> dict:
@@ -193,6 +215,7 @@ def build_from_manifest(manifest: dict, catalog: dict | None = None, dag_id: str
         cat_cols = [c.get("name") or k for k, c in ((cat_nodes.get(uid) or {}).get("columns") or {}).items()]
         models[uid] = {"uid": uid, "name": str(n.get("name") or ""), "table": _relation_key(n), "stage": _stage(n), "resource_type": n.get("resource_type"),
                        "schema": str(n.get("schema") or ""), "depends_on": list(((n.get("depends_on") or {}).get("nodes")) or []),
+                       "tags": [str(t) for t in (n.get("tags") or [])], "fqn": [str(f) for f in (n.get("fqn") or [])],
                        "columns": [str(c).upper() for c in cat_cols], "required": [], "unresolved": None, "tests": {}}
     # tests per model column
     for uid, n in nodes_m.items():
@@ -225,10 +248,11 @@ def build_from_manifest(manifest: dict, catalog: dict | None = None, dag_id: str
         if not sql:
             m["unresolved"] = "no compiled SQL in the manifest (run dbt compile or docs generate)"
             continue
-        col_edges, outputs, why = _column_edges(sql, dialect)
+        col_edges, outputs, why, exprs = _column_edges(sql, dialect)
         m["unresolved"] = why
         for o in outputs:
             node(uid, o)
+        from ..services.redactor import redact as _redact
         for out_col, srcs in col_edges.items():
             to_key = node(uid, out_col)
             for rel, scol, kind, transform in srcs:
@@ -236,13 +260,18 @@ def build_from_manifest(manifest: dict, catalog: dict | None = None, dag_id: str
                 if not src_uid:
                     continue
                 from_key = node(src_uid, scol)
-                edges.append({"from": from_key, "to": to_key, "kind": kind, "label": "", "transform": transform, "model": uid})
+                expression = _redact(exprs.get((out_col, rel, scol)) or "", 1000)
+                edges.append({"from": from_key, "to": to_key, "kind": kind, "label": "", "transform": transform, "model": uid, "expression": expression})
         # the DQ macro: required columns make the status column; the reasons follow the status
         if m["required"] and (any(c == DQ_COLS[0] for c in m["columns"]) or DQ_COLS[0] in outputs or True):
             st, rs = node(uid, DQ_COLS[0]), node(uid, DQ_COLS[1])
+            # the status's own CASE expression when the compiled SQL shows it, else the macro's rule in words
+            own = next((_redact(x or "", 1000) for (o, _r, _c), x in exprs.items() if o == DQ_COLS[0] and x), "")
+            rule = own or ("CASE WHEN " + " OR ".join(f"{c} IS NULL" for c in m["required"]) + " THEN 'FAIL' ELSE 'PASS' END")
             for rc in m["required"]:
-                edges.append({"from": node(uid, rc), "to": st, "kind": "merge", "label": "required", "transform": "PASS unless any required field is null", "model": uid})
-            edges.append({"from": st, "to": rs, "kind": "direct", "label": "", "transform": "the reasons behind a FAIL", "model": uid})
+                edges.append({"from": node(uid, rc), "to": st, "kind": "merge", "label": "required", "transform": "PASS unless any required field is null", "model": uid, "expression": rule})
+            reasons = next((_redact(x or "", 1000) for (o, _r, _c), x in exprs.items() if o == DQ_COLS[1] and x), "")
+            edges.append({"from": st, "to": rs, "kind": "direct", "label": "", "transform": "the reasons behind a FAIL", "model": uid, "expression": reasons})
     # dedupe edges
     seen = set()
     uniq = []

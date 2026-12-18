@@ -291,9 +291,13 @@ def save_lineage(built: dict) -> dict:
         for e in built["edges"]:
             c.execute(i360_lineage_edge.insert().values(
                 edge_key=f"{h}|{e['from']}|{e['to']}|{e['kind']}"[:950], manifest_hash=h, from_id=e["from"][:450], to_id=e["to"][:450], kind=e.get("kind"),
-                label=str(e.get("label") or "")[:100], transform=str(e.get("transform") or "")[:200], model_uid=str(e.get("model") or "")[:400]))
+                label=str(e.get("label") or "")[:100], transform=str(e.get("transform") or "")[:200], model_uid=str(e.get("model") or "")[:400],
+                expression=(str(e.get("expression") or "")[:1000] or None)))
+        summary = {str(m.get("name") or uid.split(".")[-1]): {"uid": uid, "tags": m.get("tags") or [], "fqn": m.get("fqn") or [], "stage": m.get("stage")}
+                   for uid, m in models.items() if m.get("resource_type") in ("model", "seed", "snapshot")}
         c.execute(i360_lineage_manifest.insert().values(manifest_hash=h, dag_id=built.get("dag_id") or None, built_at=db.now(), models=len(models),
-                                                        columns=len(built["nodes"]), edges=len(built["edges"]), unresolved_json=json.dumps(built.get("unresolved") or {})))
+                                                        columns=len(built["nodes"]), edges=len(built["edges"]), unresolved_json=json.dumps(built.get("unresolved") or {}),
+                                                        models_json=json.dumps(summary)))
     return {"manifest_hash": h, "models": len(models), "columns": len(built["nodes"]), "edges": len(built["edges"]), "unresolved": len(built.get("unresolved") or {})}
 
 
@@ -305,6 +309,10 @@ def lineage_manifests() -> list[dict]:
             r["unresolved"] = json.loads(r.pop("unresolved_json") or "{}")
         except ValueError:
             r["unresolved"] = {}
+        try:
+            r["models_by_name"] = json.loads(r.pop("models_json", None) or "{}")
+        except ValueError:
+            r["models_by_name"] = {}
     return rows
 
 
@@ -329,7 +337,8 @@ def lineage_graph(manifest_hash: str) -> tuple[list[dict], list[dict]]:
             tests = []
         nodes.append({"id": n["node_id"], "stage": n["stage"], "table": n["table_name"], "column": n["column_name"], "model": n["model_uid"], "model_name": n["model_name"],
                       "resource_type": n["resource_type"], "required": bool(n.get("required")), "tests": tests, "type": None, "length": None, "status": "mapped"})
-    edges = [{"from": e["from_id"], "to": e["to_id"], "kind": e["kind"], "label": e["label"] or "", "transform": e["transform"] or "", "model": e["model_uid"]} for e in es]
+    edges = [{"from": e["from_id"], "to": e["to_id"], "kind": e["kind"], "label": e["label"] or "", "transform": e["transform"] or "", "model": e["model_uid"],
+              "expression": e.get("expression") or ""} for e in es]
     return nodes, edges
 
 

@@ -101,6 +101,7 @@ i360_lineage_manifest = Table(
     Column("built_at", DateTime, nullable=False),
     Column("models", Integer), Column("columns", Integer), Column("edges", Integer),
     Column("unresolved_json", Text),                       # {model uid: why} for models whose columns could not be resolved
+    Column("models_json", Text),                           # {model name: {uid, tags, fqn, stage}}: what a dbt selector resolves against
 )
 
 i360_lineage_node = Table(
@@ -127,7 +128,8 @@ i360_lineage_edge = Table(
     Column("to_id", String(450), nullable=False),
     Column("kind", String(12)),                            # direct | trim | ren | merge | phys
     Column("label", String(100)),
-    Column("transform", String(200)),                      # operation names only, never SQL
+    Column("transform", String(200)),                      # operation names
+    Column("expression", String(1000)),                    # the output column's own expression, redacted; never the model's whole SQL
     Column("model_uid", String(400)),
     Index("ix_i360_lin_edge", "manifest_hash"),
 )

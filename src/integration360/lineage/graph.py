@@ -215,4 +215,9 @@ def trace(graph: dict, node_id: str) -> dict:
     return {"node": by_id.get(node_id), "upstream": sorted(ups, key=lambda n: ORDER.get(n["stage"], 9)), "downstream": sorted(downs, key=lambda n: ORDER.get(n["stage"], 9)),
             "files": [{"interface": n["table"], "column": n["column"], **(n.get("file") or {})} for n in files],
             "marts": sorted({n["table"] for n in downs if n["stage"] == "DWH"}),
-            "path_edges": [e for e in edges if (e["from"] in up and e["to"] in up) or (e["from"] in down and e["to"] in down)]}
+            "path_edges": [e for e in edges if (e["from"] in up and e["to"] in up) or (e["from"] in down and e["to"] in down)],
+            # how the column is derived: at each stage on the way up, the expression that produced the column there
+            "derivation": [{"to": e["to"], "from": e["from"], "kind": e.get("kind"), "transform": e.get("transform") or "", "expression": e.get("expression") or "",
+                            "stage": (by_id.get(e["to"]) or {}).get("stage"), "table": (by_id.get(e["to"]) or {}).get("table"), "column": (by_id.get(e["to"]) or {}).get("column")}
+                           for e in sorted((x for x in edges if x["to"] in up and x["from"] in up), key=lambda x: -ORDER.get((by_id.get(x["to"]) or {}).get("stage"), 9))
+                           if e.get("expression") or e.get("transform")]}

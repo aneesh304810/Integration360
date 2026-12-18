@@ -94,6 +94,32 @@ class AirflowDbReader:
         return events
 
 
+    def structure(self, dag_id: str) -> dict | None:
+        """The serialised DAG as the scheduler runs it: tasks, edges, types, selectors. None when the table is not readable."""
+        from .dag_structure import parse_serialized_dag
+        cols = self._columns("serialized_dag")
+        if not cols:
+            return None
+        data_col = "data" if "data" in cols else ("_data" if "_data" in cols else None)
+        comp_col = "data_compressed" if "data_compressed" in cols else ("_data_compressed" if "_data_compressed" in cols else None)
+        order = "last_updated" if "last_updated" in cols else ("created_at" if "created_at" in cols else None)
+        sel = ", ".join(c for c in (data_col, comp_col) if c)
+        if not sel:
+            return None
+        try:
+            with self.engine().connect() as c:
+                row = c.execute(text(f"SELECT {sel} FROM serialized_dag WHERE dag_id = :d" + (f" ORDER BY {order} DESC" if order else "")), {"d": dag_id}).mappings().first()
+        except Exception as e:  # noqa: BLE001
+            self.reason = redact(f"{type(e).__name__}: {e}", 200)
+            return None
+        if not row:
+            return None
+        payload = row.get(data_col) if data_col else None
+        if payload is None and comp_col:
+            payload = row.get(comp_col)
+        return parse_serialized_dag(payload, dag_id)
+
+
 def _iso(v):
     return v.isoformat() if isinstance(v, datetime) else (str(v) if v else None)
 

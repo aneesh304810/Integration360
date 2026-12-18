@@ -176,7 +176,7 @@
     h += '<div class="trio"><div class="panel"><div class="t">Last 20 business dates</div><div class="u">click a dot to open that run</div><div class="dots">' + last20.map(function (r) { return '<span class="dd"' + (r.live ? ' data-go="run" data-p="' + esc(p.pipeline_id) + '" data-d="' + r.business_date + '"' : "") + ' title="' + esc(r.business_date + " · " + WORD[r.status]) + '"><i class="' + r.status + '"></i>' + Number(r.business_date.slice(8)) + "</span>"; }).join("") + '</div><div class="u" style="margin-top:6px">' + counts.green + " healthy · " + counts.red + " failed · " + counts.amber + " warning" + (live.length ? "" : " · nothing reported yet") + "</div></div>" +
       '<div class="panel"><div class="t">Run duration</div>' + bars(last20, function (r) { return r.duration_s; }, function (r) { return r.status === "red"; }, function (r) { return r.business_date + " · " + (r.duration_s != null ? fmtDur(r.duration_s) : "no run"); }) + '<div class="u">latest ' + esc(latest && latest.duration_s != null ? fmtDur(latest.duration_s) : "n/a") + "</div></div>" +
       '<div class="panel"><div class="t">Bad records</div>' + bars(last20, function (r) { return r.bad_rows; }, function (r) { return Number(r.bad_rows || 0) > 0; }, function (r) { return r.business_date + " · " + Number(r.bad_rows || 0) + " held"; }) + '<div class="u">' + last20.reduce(function (a, r) { return a + Number(r.bad_rows || 0); }, 0).toLocaleString() + " held over the period</div></div></div>";
-    h += '<div class="tabs">' + [["history", "History"], ["latest", "Latest run"], ["recon", "Reconciliation"], ["about", "About"]].map(function (t) { return '<button aria-pressed="' + (tab === t[0]) + '" data-set="tab" data-val="' + t[0] + '">' + t[1] + "</button>"; }).join("") + "</div>";
+    h += '<div class="tabs">' + [["history", "History"], ["latest", "Latest run"], ["dag", "DAG"], ["recon", "Reconciliation"], ["about", "About"]].map(function (t) { return '<button aria-pressed="' + (tab === t[0]) + '" data-set="tab" data-val="' + t[0] + '">' + t[1] + "</button>"; }).join("") + "</div>";
     if (tab === "history") {
       var shown = rows.slice().reverse().filter(function (r) { return r.live; });
       h += shown.length ? '<table class="t"><thead><tr><th>Business date</th><th>State</th><th>Duration</th><th>Failed task</th><th>Failing checks</th><th>Bad records</th><th>Date closed</th><th>Note</th></tr></thead><tbody>' +
@@ -186,6 +186,17 @@
     } else if (tab === "latest") {
       root.innerHTML = '<div class="wrap">' + h + '<div id="sub" class="empty">loading…</div></div>';
       if (latest) renderRunBody(p, latest.business_date, document.getElementById("sub")); else document.getElementById("sub").textContent = "Nothing reported yet.";
+    } else if (tab === "dag") {
+      root.innerHTML = '<div class="wrap">' + h + '<div id="sub" class="empty">loading…</div></div>';
+      var bdd = latest ? latest.business_date : S.dates[S.dates.length - 1];
+      get("/dag/" + encodeURIComponent(p.dag_id) + "?date=" + bdd).then(function (d) {
+        var el = document.getElementById("sub");
+        if (!d.available) { el.innerHTML = '<div class="panel empty" style="margin-top:10px">The deployed DAG is not readable: ' + esc(d.reason || "") + ". The designed flow for this pipeline is on the About tab.</div>"; return; }
+        el.innerHTML = '<div class="u" style="margin-top:10px;color:var(--mute)">As Airflow runs it (' + esc(d.source === "serialized_dag" ? "serialised DAG in the metadata database" : "REST API task list") + ')' + (d.schedule ? " · schedule " + esc(d.schedule) : "") + " · states from the run for " + esc(bdd) + "</div>" + dagSvg(d) +
+          (d.doc ? '<div class="u" style="color:var(--mute);margin:4px 0 8px">' + esc(d.doc) + "</div>" : "") +
+          '<table class="t"><thead><tr><th>Task</th><th>Operator</th><th>State</th><th>Tries</th><th>Duration</th><th>Mapped</th><th>Error code</th><th>dbt selector</th><th>Models built</th></tr></thead><tbody>' +
+          d.tasks.map(function (t) { return '<tr><td class="m">' + esc(t.task_id) + '</td><td class="m">' + esc(t.task_type) + '</td><td><span class="state ' + stateCls(t.state) + '">' + esc(t.state || "not run") + '</span></td><td class="m">' + esc(t.tries == null ? "" : t.tries) + '</td><td class="m">' + esc(t.duration_s != null ? fmtDur(t.duration_s) : "") + '</td><td class="m">' + esc(t.mapped ? t.mapped + " of " + t.instances : "") + '</td><td class="m">' + esc(t.error_code || "") + '</td><td class="m">' + esc(t.selector || "") + '</td><td class="m">' + esc((t.models || []).join(", ")) + (t.selector && !(t.models || []).length ? '<span style="color:var(--mute)"> (no manifest yet)</span>' : "") + "</td></tr>"; }).join("") + "</tbody></table>";
+      }).catch(function () { document.getElementById("sub").innerHTML = '<div class="panel empty">The DAG did not answer.</div>'; });
     } else if (tab === "recon") {
       root.innerHTML = '<div class="wrap">' + h + '<div id="sub" class="empty">loading…</div></div>';
       var bd = latest ? latest.business_date : S.dates[S.dates.length - 1];
@@ -200,6 +211,21 @@
       h += '<div class="panel" style="margin-top:10px;padding:12px 14px"><div class="kv">' + kv("DAG", p.dag_id) + kv("Channel", CH[p.channel]) + kv("Domain", p.domain) + kv("SLA (local time)", p.sla) + kv("Interfaces (files)", p.interfaces) + kv("Staging views", p.staging) + kv("Stage 2 tables", p.intermediate) + kv("Target marts", p.marts) + kv("Event topic", p.topic) + kv("API route", p.route) + kv("Outbound loader", p.loader) + '</div><div class="u" style="margin-top:10px;color:var(--mute)">From config/pipelines.yml: what this pipeline is expected to deliver each business date. Edit the file and run <code>integration360 validate</code> to change it.</div></div>';
       root.innerHTML = '<div class="wrap">' + h + "</div>";
     }
+  }
+
+  function stateCls(s) { return s === "failed" || s === "upstream_failed" ? "red" : s === "success" ? "green" : s === "running" || s === "queued" || s === "up_for_retry" ? "amber" : "none"; }
+  // the live DAG: one column per level, a rounded box per task coloured by its state, a curve per edge
+  function dagSvg(d) {
+    var tasks = d.tasks || [], levels = d.levels || 1, cols = [];
+    tasks.forEach(function (t) { (cols[t.level] = cols[t.level] || []).push(t); });
+    var W = 160, H = 46, GX = 70, GY = 16, rows = Math.max.apply(null, cols.map(function (c) { return (c || []).length; }).concat([1]));
+    var width = levels * W + (levels - 1) * GX + 20, height = rows * H + (rows - 1) * GY + 20, pos = {};
+    cols.forEach(function (c, i) { (c || []).forEach(function (t, j) { var top = (height - ((c.length) * H + (c.length - 1) * GY)) / 2; pos[t.task_id] = { x: 10 + i * (W + GX), y: top + j * (H + GY) }; }); });
+    var fill = { green: "var(--teal)", red: "var(--red)", amber: "var(--amber)", none: "#c9d2dd" };
+    var h = '<svg class="dag" viewBox="0 0 ' + width + " " + height + '" style="width:100%;max-width:' + width + 'px;height:auto;display:block;margin:8px 0" role="img" aria-label="DAG with ' + tasks.length + ' tasks">';
+    (d.edges || []).forEach(function (e) { var a = pos[e[0]], b = pos[e[1]]; if (!a || !b) return; var x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, mx = (x1 + x2) / 2; h += '<path d="M' + x1 + " " + y1 + " C" + mx + " " + y1 + " " + mx + " " + y2 + " " + x2 + " " + y2 + '" fill="none" stroke="var(--border)" stroke-width="1.6"/>'; });
+    tasks.forEach(function (t) { var q = pos[t.task_id], c = stateCls(t.state); h += '<g><title>' + esc(t.task_id + " · " + t.task_type + (t.state ? " · " + t.state : " · not run in this date's run") + (t.error_code ? " · " + t.error_code : "") + (t.selector ? " · dbt " + t.selector : "")) + '</title><rect x="' + q.x + '" y="' + q.y + '" width="' + W + '" height="' + H + '" rx="8" fill="var(--panel)" stroke="' + fill[c] + '" stroke-width="2"/><rect x="' + q.x + '" y="' + q.y + '" width="5" height="' + H + '" rx="2" fill="' + fill[c] + '"/><text x="' + (q.x + 12) + '" y="' + (q.y + 19) + '" font-size="11" font-weight="700" font-family="var(--mono)" fill="var(--text)">' + esc(t.task_id.length > 22 ? t.task_id.slice(0, 21) + "…" : t.task_id) + '</text><text x="' + (q.x + 12) + '" y="' + (q.y + 35) + '" font-size="9.5" fill="var(--mute)">' + esc(t.task_type.replace(/Operator$/, "") + (t.mapped ? " ×" + t.instances : "") + (t.state ? " · " + t.state : "")) + "</text></g>"; });
+    return h + "</svg>";
   }
 
   function renderRun(q, p) {

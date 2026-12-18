@@ -145,3 +145,20 @@ only; everything else about the layer stays as `rules.yml` says.
 the ingestion and transformation DAG run ids. The gate reads all of them: a trigger or a
 completion timestamp counts as triggered whatever the status word says, and the detail
 is on the gate for the listener page and the verdict.
+
+
+## The deployed DAG and the column expressions
+
+Two things the board shows straight from the deployed code, not from the design:
+
+- **The DAG as Airflow runs it.** `GET /integration360/dag/{dag_id}?date=YYYYMMDD` reads the serialised DAG from Airflow's metadata
+  database (the REST API's task list when only that is connected): tasks, operator types, the edges between them, each task's dbt
+  selector (`--select tag:stg+`, a model name, a path) and the models that selector resolves to in the latest manifest, laid out in
+  levels, with the states of the run for the date folded in (mapped tasks rolled up: failed beats running beats success). The board's
+  DAG tab and CP 360's About tab and run page draw it. Nothing of the command lines or the DAG source is kept; a task's `doc_md` is
+  redacted and cut to 400 characters.
+- **The expression behind a column.** Each lineage edge now carries the output column's own expression from the compiled model,
+  composed through CTEs (`NVL(UPPER(TRIM(s.X)), 0)` for an outer NVL over an inner UPPER/TRIM), redacted and cut to 1,000 characters.
+  The trace endpoint returns it as `derivation`, step by step from the file to the column asked about, and the Lineage tab shows it
+  under the focused column. The model's filters, joins and the rest of its SQL are still not stored: this is the one deliberate
+  relaxation of the "no SQL text" rule, and it is per column.

@@ -21,6 +21,26 @@ def runs(dag_id: str, limit: int = Query(20, ge=1, le=200), business_date: str |
     return {"dag_id": dag_id, "runs": rs, "verdicts": repo.verdicts(dag_id=dag_id, days=45)}
 
 
+@router.get("/dag/{dag_id}")
+def dag(request: Request, dag_id: str, business_date: str | None = None, date: str | None = None):
+    """The deployed DAG as Airflow runs it (serialised DAG, or the REST task list): tasks, edges, types, each task's dbt selector
+    and the models it builds, laid out in levels, with the states of the latest run for the date folded in."""
+    from ..adapters.dag_structure import with_states
+    src = sources(request)
+    structure = src.dag_structure(dag_id)
+    if not structure:
+        reason = ("the Airflow connectors are off: connect the metadata database (AIRFLOW_DB_URL) or the REST API (AIRFLOW_API_URL)"
+                  if not getattr(src.airflow, "available", False) else "Airflow has no serialised DAG by this id, or the connector cannot read it")
+        return {"dag_id": dag_id, "available": False, "reason": reason, "tasks": [], "edges": [], "levels": 0}
+    bd = date_param(business_date or date) if (business_date or date) else None
+    runs = repo.runs_for(dag_id, 1, bd)
+    man = repo.latest_manifest(dag_id)
+    out = with_states(structure, runs[0] if runs else None, (man or {}).get("models_by_name") or {})
+    out["available"] = True
+    out["manifest_hash"] = (man or {}).get("manifest_hash")
+    return out
+
+
 @router.get("/findings/{dag_id}")
 def findings(dag_id: str, business_date: str | None = None, status: str | None = None, limit: int = Query(200, ge=1, le=1000)):
     rows = repo.tests_for(dag_id, date_param(business_date) if business_date else None, status, limit)

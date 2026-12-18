@@ -53,8 +53,10 @@ def test_build_resolves_columns_through_ctes_and_the_dq_macro():
     assert b["models"]["model.hub.stg_account"]["required"] == ["ACCOUNT_NUMBER", "ACCOUNT_ID", "ACCOUNT_BASE_CURRENCY"]
     assert b["models"]["model.hub.stg_account"]["tests"]["ACCOUNT_BASE_CURRENCY"][0]["kind"] == "not_null"
     assert b["unresolved"] == {"model.hub.stg_opaque": "select * in the final projection"}
-    # nothing of the SQL survives in the build
-    assert "TO_DATE" not in json.dumps(b) and "WHERE" not in json.dumps(b)
+    # each output column carries its own expression; the model's filters, joins and whole SQL do not survive
+    assert e[("STG1:RAW_ACCOUNTS:ACCOUNT_BASE_CURRENCY", "STG2:STG_ACCOUNT:ACCOUNT_BASE_CURRENCY")]["expression"] == "UPPER(TRIM(ACCOUNT_BASE_CURRENCY))"   # composed through the src and typed CTEs
+    assert e[("STG2:STG_ACCOUNT:ACCOUNT_BASE_CURRENCY", "STG2:STG_ACCOUNT:DQ_STATUS_CD")]["expression"].startswith("CASE WHEN")
+    assert "TO_DATE" not in json.dumps(b) and "WHERE" not in json.dumps(b) and "FROM" not in json.dumps(b)
 
 
 def test_graph_with_the_days_bad_data(client, observed):
