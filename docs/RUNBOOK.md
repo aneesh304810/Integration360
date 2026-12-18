@@ -63,7 +63,7 @@ What to enter, in the order the prompt asks:
 | Connector | What it needs | Leave empty when |
 |---|---|---|
 | store | `I360_STORE_URL`; keep the SQLite default on a laptop | always fine on a laptop |
-| oracle | the control connection: DSN `<host>:<port>/<service>`, read-only user, password, the control and RAW owners | you have no Oracle reach from the laptop |
+| oracle | the control connection: DSN `<host>:<port>/<service>` or the whole `oracle+oracledb://user:password@host:port/service` URL, read-only user, password, the control and RAW owners | you have no Oracle reach from the laptop |
 | staging | the staging database: DSN, read-only user, password, the staging owner | stage 2 is on the control database |
 | target | the target database: DSN, read-only user, password, the mart owner | you do not want mart counts yet |
 | airflow_db | `postgresql+psycopg://<ro-user>:<password>@<replica-host>:5432/airflow` | no read replica yet (the REST API is then used) |
@@ -364,6 +364,7 @@ reader as connected.
 
 | Message | Cause | Fix |
 |---|---|---|
+| `store does not answer: ORA-12505` or `DatabaseError` on an Oracle store | the URL ends in `/<name>` and SQLAlchemy read the name as a SID | current builds rewrite `/<name>` to `/?service_name=<name>`; on an older checkout write the URL with `/?service_name=<service>` |
 | `No module named 'cx_Oracle'` on the store | the store URL starts with `oracle://`, which SQLAlchemy reads as the cx_Oracle driver | write it as `oracle+oracledb://<user>:<password>@<host>:<port>/?service_name=<service>`; current builds read a plain `oracle://` that way automatically |
 | `oracledb is not installed` | the Oracle extra was not installed | `pip install -e ".[oracle]"` in the virtual environment |
 | `DatabaseError` or `OperationalError` on a connection | wrong DSN, user or password, or no network path to that database | re-run `integration360 admin --only oracle` (or `staging`, `target`, `store`) and re-enter; check the DSN as `<host>:<port>/<service>` |

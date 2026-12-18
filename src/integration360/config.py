@@ -14,6 +14,27 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def oracle_connection(dsn: str, user: str = "", password: str = "") -> tuple[str, str, str]:
+    """Accept the DSN either as easy-connect `host:port/service` or as a URL `oracle+oracledb://user:password@host:port/service`
+    (or `/?service_name=service`). Returns (easy-connect dsn, user, password); a user or password given separately wins."""
+    d = (dsn or "").strip()
+    if "://" not in d:
+        return d, user, password
+    from urllib.parse import unquote, urlsplit
+    u = urlsplit(d)
+    svc = ""
+    for part in (u.query or "").split("&"):
+        k, _, v = part.partition("=")
+        if k.lower() in ("service_name", "sid") and v:
+            svc = v
+    if not svc:
+        svc = (u.path or "").strip("/")
+    host = u.hostname or ""
+    port = f":{u.port}" if u.port else ""
+    easy = f"{host}{port}/{svc}" if svc else f"{host}{port}"
+    return easy, user or unquote(u.username or ""), password or unquote(u.password or "")
+
+
 def env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
 
@@ -119,15 +140,17 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
+        c_dsn, c_user, c_pw = oracle_connection(env("I360_ORACLE_DSN"), env("I360_ORACLE_USER"), env("I360_ORACLE_PASSWORD"))
+        s_dsn, s_user, s_pw = oracle_connection(env("I360_STAGING_DSN"), env("I360_STAGING_USER"), env("I360_STAGING_PASSWORD"))
+        t_dsn, t_user, t_pw = oracle_connection(env("I360_TARGET_DSN"), env("I360_TARGET_USER"), env("I360_TARGET_PASSWORD"))
         s = cls(
             store_url=env("I360_STORE_URL", "sqlite:///./integration360.db"),
-            oracle_dsn=env("I360_ORACLE_DSN"), oracle_user=env("I360_ORACLE_USER"), oracle_password=env("I360_ORACLE_PASSWORD"),
+            oracle_dsn=c_dsn, oracle_user=c_user, oracle_password=c_pw,
             oracle_schema=env("I360_ORACLE_SCHEMA"),
             staging_schema=env("I360_STAGING_SCHEMA") or env("I360_ORACLE_SCHEMA"),
             raw_schema=env("I360_RAW_SCHEMA") or env("I360_ORACLE_SCHEMA"),
-            staging_dsn=env("I360_STAGING_DSN") or env("I360_ORACLE_DSN"), staging_user=env("I360_STAGING_USER") or env("I360_ORACLE_USER"),
-            staging_password=env("I360_STAGING_PASSWORD") or env("I360_ORACLE_PASSWORD"),
-            target_dsn=env("I360_TARGET_DSN"), target_user=env("I360_TARGET_USER"), target_password=env("I360_TARGET_PASSWORD"), target_schema=env("I360_TARGET_SCHEMA"),
+            staging_dsn=s_dsn or c_dsn, staging_user=s_user or c_user, staging_password=s_pw or c_pw,
+            target_dsn=t_dsn, target_user=t_user, target_password=t_pw, target_schema=env("I360_TARGET_SCHEMA"),
             target_writer=env("I360_TARGET_WRITER"),
             tables={
                 "file_schema_config": env("I360_T_FILE_SCHEMA_CONFIG", "FILE_SCHEMA_CONFIG"),

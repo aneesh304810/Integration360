@@ -23,18 +23,18 @@ CONNECTORS = [
     {"key": "store", "title": "The service's own store", "why": "where verdicts, runs and events are kept; SQLite on a path, or Oracle",
      "fields": [{"env": "I360_STORE_URL", "label": "Store URL", "secret": True, "placeholder": "sqlite:///./integration360.db  or  oracle+oracledb://<user>:<password>@<host>:<port>/?service_name=<service>"}]},
     {"key": "oracle", "title": "Control connection (Oracle, read-only)", "why": "FILE_SCHEMA_CONFIG, FILE_REGISTRY, DATE_CONTROL, the RAW_* tables, the event and outbound registries",
-     "fields": [{"env": "I360_ORACLE_DSN", "label": "DSN", "secret": False, "placeholder": "<host>:<port>/<service>"},
+     "fields": [{"env": "I360_ORACLE_DSN", "label": "DSN", "secret": False, "placeholder": "<host>:<port>/<service>, or oracle+oracledb://<user>:<password>@<host>:<port>/<service>"},
                 {"env": "I360_ORACLE_USER", "label": "User id", "secret": False, "placeholder": "a read-only user"},
                 {"env": "I360_ORACLE_PASSWORD", "label": "Password", "secret": True, "placeholder": ""},
                 {"env": "I360_ORACLE_SCHEMA", "label": "Control schema owner (optional)", "secret": False, "placeholder": "owner of FILE_SCHEMA_CONFIG, FILE_REGISTRY and the channel tables; empty = the user's own"},
                 {"env": "I360_RAW_SCHEMA", "label": "RAW schema owner (optional)", "secret": False, "placeholder": "owner of the RAW_* tables; empty = the control schema"}]},
     {"key": "staging", "title": "Stage 2 connection (Oracle, read-only): the STG_* views and INT_* tables", "why": "held rows and why from the STG_* views (DQ_STATUS_CD, DQ_FAIL_REASON_CDS); rows merged per business date from the INT_* tables; its own database when stage 2 is not on the control one",
-     "fields": [{"env": "I360_STAGING_DSN", "label": "DSN", "secret": False, "placeholder": "<host>:<port>/<service>; empty = the control connection"},
+     "fields": [{"env": "I360_STAGING_DSN", "label": "DSN", "secret": False, "placeholder": "<host>:<port>/<service> or the oracle+oracledb:// URL; empty = the control connection"},
                 {"env": "I360_STAGING_USER", "label": "User id", "secret": False, "placeholder": "a read-only user; empty = the control user"},
                 {"env": "I360_STAGING_PASSWORD", "label": "Password", "secret": True, "placeholder": ""},
                 {"env": "I360_STAGING_SCHEMA", "label": "Stage 2 schema owner (optional)", "secret": False, "placeholder": "the dbt target owner of the STG_* views and INT_* tables; empty = the control schema"}]},
     {"key": "target", "title": "Target connection (Oracle, read-only): the marts", "why": "rows landed per mart table and business date (stage 3); empty = mart counts off",
-     "fields": [{"env": "I360_TARGET_DSN", "label": "DSN", "secret": False, "placeholder": "<host>:<port>/<service>"},
+     "fields": [{"env": "I360_TARGET_DSN", "label": "DSN", "secret": False, "placeholder": "<host>:<port>/<service> or the oracle+oracledb:// URL"},
                 {"env": "I360_TARGET_USER", "label": "User id", "secret": False, "placeholder": "a read-only user"},
                 {"env": "I360_TARGET_PASSWORD", "label": "Password", "secret": True, "placeholder": ""},
                 {"env": "I360_TARGET_SCHEMA", "label": "Mart schema owner (optional)", "secret": False, "placeholder": "prefix for marts named without an owner in pipelines.yml"},
@@ -85,7 +85,7 @@ def current(masked: bool = True) -> dict:
     out = {}
     for e in ALL_ENV:
         v = os.environ.get(e, "")
-        out[e] = ("set" if v else "") if (masked and e in SECRET_ENV) else v
+        out[e] = ("set" if v else "") if (masked and e in SECRET_ENV) else (_mask_url(v) if (masked and "://" in v) else v)
     return out
 
 

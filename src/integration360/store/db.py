@@ -19,9 +19,19 @@ def normalize_url(url: str) -> str:
     u = (url or "").strip()
     low = u.lower()
     if low.startswith("oracle://"):
-        return "oracle+oracledb://" + u[len("oracle://"):]
-    if low.startswith("oracle+cx_oracle://"):
-        return "oracle+oracledb://" + u[len("oracle+cx_oracle://"):]
+        u = "oracle+oracledb://" + u[len("oracle://"):]
+    elif low.startswith("oracle+cx_oracle://"):
+        u = "oracle+oracledb://" + u[len("oracle+cx_oracle://"):]
+    if u.lower().startswith("oracle+oracledb://"):
+        # SQLAlchemy reads `host:port/name` as a SID; Oracle listeners here answer to service names, so `/name` with no
+        # service_name or sid in the query is rewritten as `/?service_name=name`
+        from urllib.parse import urlsplit, urlunsplit
+        p = urlsplit(u)
+        name = (p.path or "").strip("/")
+        q = (p.query or "").lower()
+        if name and "service_name=" not in q and "sid=" not in q:
+            query = f"service_name={name}" + (f"&{p.query}" if p.query else "")
+            u = urlunsplit((p.scheme, p.netloc, "/", query, p.fragment))
     return u
 
 
