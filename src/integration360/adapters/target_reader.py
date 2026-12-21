@@ -75,8 +75,17 @@ class TargetReader:
                 out.append({"table": table.strip().upper(), "updated_column": upd, "business_column": biz, "rows": None, "error": self.src.reason if self.src else "no connection"})
                 continue
             e = got[0].get("earliest")
-            out.append({"table": table.strip().upper(), "updated_column": upd, "business_column": biz, "rows": int(got[0].get("cnt") or 0),
-                        "earliest": e.date().isoformat() if hasattr(e, "date") else (str(e)[:10] if e else None)})
+            row = {"table": table.strip().upper(), "updated_column": upd, "business_column": biz, "rows": int(got[0].get("cnt") or 0),
+                   "earliest": e.date().isoformat() if hasattr(e, "date") else (str(e)[:10] if e else None), "dates": []}
+            if row["rows"]:
+                # which earlier business dates the load rewrote, and how many rows of each: the old dates are tagged with it
+                per = self.src.query(f"SELECT TRUNC({biz}) AS bd, COUNT(*) AS cnt FROM {name} WHERE {where} GROUP BY TRUNC({biz}) ORDER BY TRUNC({biz})", binds) or []
+                for p in per:
+                    d = p.get("bd")
+                    d = d.date().isoformat() if hasattr(d, "date") else (str(d)[:10] if d else None)
+                    if d and p.get("cnt") is not None:
+                        row["dates"].append({"business_date": d, "rows": int(p.get("cnt") or 0)})
+            out.append(row)
         return out
 
     def counts(self, tables, business_date: str) -> list[dict]:

@@ -129,7 +129,7 @@ def observe(src: Sources, dates: list[str], s: Settings | None = None, now: date
         try:
             all_corrections += detect_files(bd, registry, dag_for, now) + detect_reruns(bd, runs, now)
             for p in s.pipelines:
-                all_corrections += detect_restatements(bd, p, src.intermediate, src.target, now)
+                all_corrections += detect_restatements(bd, p, src.intermediate, src.target, now, registry=registry)
         except Exception as e:  # noqa: BLE001
             log.warning("corrections not detected for %s: %s", bd, type(e).__name__)
         verdicts = [compute(s, ctx, configs, now) for ctx in contexts]

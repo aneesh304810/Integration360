@@ -64,15 +64,20 @@ def detect_files(bd: str, registry: list[dict], dag_for, now: datetime | None = 
     return out
 
 
-def detect_restatements(bd: str, pipeline, stage2, target, now: datetime | None = None) -> list[dict]:
-    """Rows this date's load changed that belong to earlier business dates, per configured table: a business correction that
-    arrived as a new file for a new date and rewrote old records. Recorded once per date and table, updated when the count moves."""
+def detect_restatements(bd: str, pipeline, stage2, target, now: datetime | None = None, registry: list[dict] | None = None) -> list[dict]:
+    """Rows this date's load changed that belong to earlier business dates, per configured table: a business correction (a
+    position booked with the wrong quantity and corrected days later) arrives as a new file for a new date and rewrites the
+    old record; the registry sees only a normal file. Two records come out of one count: "restated" on the later date (this
+    load rewrote N rows of earlier dates) and "restated_by" on each earlier date (N of its rows were rewritten by the later
+    date's load, carried by these files). Both are recorded once and updated when the count moves."""
     now = now or datetime.utcnow()
     out: list[dict] = []
     specs = list(getattr(pipeline, "restatements", ()) or ())
     if not specs:
         return out
-    known = {c["correction_key"]: c for c in repo.corrections(days=400, dag_id=pipeline.dag_id, business_date=bd) if c["kind"] == "restated"}
+    mine = {i.upper() for i in getattr(pipeline, "interfaces", ()) or ()}
+    files = sorted({r["file_name"] for r in (registry or []) if r.get("file_name") in mine and str(r.get("status") or "").upper() == "ARCHIVED"})
+    known = {c["correction_key"]: c for c in repo.corrections(days=400, dag_id=pipeline.dag_id) if c["kind"] in ("restated", "restated_by")}
     for spec in specs:
         body, _, layer = str(spec).rpartition("@") if str(spec).endswith(("@stage2", "@target")) else (str(spec), "", "stage2")
         rdr = target if layer == "target" else stage2
@@ -85,14 +90,27 @@ def detect_restatements(bd: str, pipeline, stage2, target, now: datetime | None 
             prev = known.get(key)
             if prev and int(prev.get("after_rows") or 0) == r["rows"]:
                 continue
+            carried = f", carried by {', '.join(files)}" if files else ""
             row = {"correction_key": key, "kind": "restated", "dag_id": pipeline.dag_id, "business_date": bd, "file_name": r["table"],
                    "before_status": None, "after_status": None, "before_error_code": None, "after_error_code": None, "before_retry": None, "after_retry": None,
                    "before_rows": int(prev.get("after_rows") or 0) if prev else None, "after_rows": r["rows"], "run_key": None,
                    "detail": f"{r['table']}: this date's load changed {r['rows']:,} rows that belong to earlier business dates"
-                             + (f" (back to {r['earliest']})" if r.get("earliest") else "") + f", by {r['updated_column']} against {r['business_column']}",
+                             + (f" (back to {r['earliest']})" if r.get("earliest") else "") + f", by {r['updated_column']} against {r['business_column']}{carried}",
                    "detected_at": now}
             repo.save_correction(row)
             out.append(row)
+            # the earlier dates: each one tagged with what the later load rewrote of it
+            for d in r.get("dates") or []:
+                k2 = f"restated_by:{d['business_date']}:{pipeline.dag_id}:{r['table']}:{bd}"[:300]
+                p2 = known.get(k2)
+                if p2 and int(p2.get("after_rows") or 0) == d["rows"]:
+                    continue
+                row2 = {"correction_key": k2, "kind": "restated_by", "dag_id": pipeline.dag_id, "business_date": d["business_date"], "file_name": r["table"],
+                        "before_status": None, "after_status": None, "before_error_code": None, "after_error_code": None, "before_retry": None, "after_retry": None,
+                        "before_rows": int(p2.get("after_rows") or 0) if p2 else None, "after_rows": d["rows"], "run_key": None,
+                        "detail": f"{r['table']}: {d['rows']:,} rows of this business date were rewritten by the {bd} load{carried}", "detected_at": now}
+                repo.save_correction(row2)
+                out.append(row2)
     return out
 
 

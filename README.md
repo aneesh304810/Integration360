@@ -112,7 +112,9 @@ date and say which file was corrected and from what to what.
 A business correction is different: it arrives as a new file for a new date and rewrites records of earlier dates, and the
 registry sees only a normal file. For that, a pipeline names the stage 2 (or `@target`) tables to watch in `pipelines.yml` as
 `restatements: [TABLE@UPDATED_COLUMN/BUSINESS_COLUMN]`; rows updated on the business date whose business column is earlier
-are counted at each observation and recorded as a `restated` correction with the count and how far back it reaches.
+are counted at each observation and recorded twice: `restated` on the later date (this load rewrote N rows of earlier dates,
+carried by these files) and `restated_by` on each earlier date (N of its rows were rewritten by that later load). A position
+booked with the wrong quantity and corrected four days later shows on both dates.
 
 `GET /integration360/collection` is the ledger: the recent collections, each with its dates, what was pulled, how many verdicts,
 and when it failed, at which step and why (redacted). It also says `live_fallback`: true when nothing has been collected yet,
