@@ -56,6 +56,9 @@ def validate(s: Settings | None = None) -> list[str]:
         for m in p.intermediate:
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?(@[A-Za-z_][A-Za-z0-9_]*)?", m):
                 problems.append(f"{where}: intermediate table '{m}' is not an identifier (TABLE or OWNER.TABLE, optionally @DATE_COLUMN)")
+        for m in p.restatements:
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?@[A-Za-z_][A-Za-z0-9_]*/[A-Za-z_][A-Za-z0-9_]*(@(stage2|target))?", m):
+                problems.append(f"{where}: restatement '{m}' must be TABLE@UPDATED_COLUMN/BUSINESS_COLUMN, optionally @stage2 or @target (default stage2)")
     for i, owners in claimed.items():
         if len(owners) > 1:
             problems.append(f"interface {i} is claimed by more than one pipeline: {', '.join(owners)}")

@@ -8,6 +8,9 @@
 # intermediate: stage 2's INT_* tables (incremental merge, one BUSINESS_DATE per row, no DQ columns) counted
 # per business date over the staging connection as `merged`; prefixed with I360_STAGING_SCHEMA, or OWNER.TABLE.
 # A table whose date column is not BUSINESS_DATE names it after @ (int_bbh_entity_star@UPD_DATE).
+# restatements: a business correction arrives as a new file for a new date and rewrites records of earlier dates; the
+# registry cannot see that. Name the stage 2 (or @target) tables to watch as TABLE@UPDATED_COLUMN/BUSINESS_COLUMN: rows
+# updated on the business date whose business column is earlier are counted and recorded as a "restated" correction.
 # marts: the target tables (stage 3) counted per business date over the target connection, written
 # TABLE (prefixed with I360_TARGET_SCHEMA) or OWNER.TABLE; empty = no mart count for that pipeline.
 timezone: America/New_York
@@ -76,6 +79,8 @@ pipelines:
     interfaces: [TRANSACTIONHEADER, TRANSACTIONDETAIL, TRANSACTIONHEADERUPD, TRANSACTIONDETAILUPD]
     staging: [stg_transaction_header, stg_transaction_detail]
     intermediate: [int_bbh_open_trade_star@EFFECTIVE_DATE, int_accrued_interest@EFFECTIVE_DATE]
+    # the UPD files carry corrections to earlier transactions: rows updated today with an earlier effective date are restatements
+    restatements: [int_bbh_open_trade_star@UPD_DATE/EFFECTIVE_DATE]
     sla: "06:45"
   - id: file-ref
     dag_id: swp_reference_processing

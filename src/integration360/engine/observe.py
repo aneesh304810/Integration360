@@ -124,10 +124,12 @@ def observe(src: Sources, dates: list[str], s: Settings | None = None, now: date
                               listener=listener, system_events=sys_events, gate=gate, marts=marts.get(p.id), intermediate=inter.get(p.id)) for p in s.pipelines]
         all_gates[bd] = gate
         # backfills and corrections: the registry rows against their last observed state, and reruns of the date's DAGs
-        from .corrections import detect_files, detect_reruns
+        from .corrections import detect_files, detect_reruns, detect_restatements
         dag_for = lambda fn, _s=s: next((p.dag_id for p in _s.pipelines if fn in {i.upper() for i in p.interfaces}), None)  # noqa: E731
         try:
             all_corrections += detect_files(bd, registry, dag_for, now) + detect_reruns(bd, runs, now)
+            for p in s.pipelines:
+                all_corrections += detect_restatements(bd, p, src.intermediate, src.target, now)
         except Exception as e:  # noqa: BLE001
             log.warning("corrections not detected for %s: %s", bd, type(e).__name__)
         verdicts = [compute(s, ctx, configs, now) for ctx in contexts]

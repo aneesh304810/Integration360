@@ -53,6 +53,32 @@ class TargetReader:
             return w + f" AND {self.writer_column} = :writer", True
         return w, False
 
+    def restated(self, specs, business_date: str) -> list[dict]:
+        """[{'table', 'updated_column', 'business_column', 'rows'}]: rows the date's load changed (updated on the date) that belong to an
+        earlier business date. A later file carrying corrected records for an old date lands here, not in the registry: the
+        registry only sees a new file for a new date. spec: TABLE@UPDATED_COLUMN/BUSINESS_COLUMN."""
+        out = []
+        for spec in specs or ():
+            try:
+                table, _, cols = str(spec).partition("@")
+                upd, _, biz = cols.partition("/")
+                name, upd, biz = self._name(table.strip()), ident(upd.strip()), ident(biz.strip())
+            except ValueError:
+                out.append({"table": str(spec).upper(), "rows": None, "error": "bad identifier"})
+                continue
+            where = f"TRUNC({upd}) = TO_DATE(:bd, 'YYYY-MM-DD') AND TRUNC({biz}) < TO_DATE(:bd, 'YYYY-MM-DD')"
+            binds = {"bd": business_date}
+            if self.writer_column and self.writer:
+                where += f" AND {self.writer_column} = :writer"; binds["writer"] = self.writer
+            got = self.src.query(f"SELECT COUNT(*) AS cnt, MIN({biz}) AS earliest FROM {name} WHERE {where}", binds) if self.src else []
+            if not got:
+                out.append({"table": table.strip().upper(), "updated_column": upd, "business_column": biz, "rows": None, "error": self.src.reason if self.src else "no connection"})
+                continue
+            e = got[0].get("earliest")
+            out.append({"table": table.strip().upper(), "updated_column": upd, "business_column": biz, "rows": int(got[0].get("cnt") or 0),
+                        "earliest": e.date().isoformat() if hasattr(e, "date") else (str(e)[:10] if e else None)})
+        return out
+
     def counts(self, tables, business_date: str) -> list[dict]:
         """[{'table', 'rows', 'total'?}] for the date; rows is None when the table could not be read (the reason is kept).
         In on_or_after mode `total` is the table's whole row count, since a current-state table is not partitioned by date."""
