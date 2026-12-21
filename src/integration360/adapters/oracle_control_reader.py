@@ -42,6 +42,19 @@ class OracleControlReader:
             f"WHERE BUSINESS_DATE = TO_DATE(:bd, 'YYYY-MM-DD') ORDER BY FILE_NAME", {"bd": business_date})
         return [self._row(r) for r in rows]
 
+    def registry_between(self, from_bd: str, to_bd: str) -> list[dict]:
+        """Every registry row whose business date falls in [from_bd, to_bd]: the file analytics read this once per window."""
+        try:
+            t = qualified("file_registry")
+        except ValueError:
+            return []
+        rows = self.src.query(
+            f"SELECT FILE_REGISTRY_ID, FILE_NAME, SRC_FILE_NAME, BUSINESS_DATE, STATUS, FILE_ROW_COUNT, TRAILER_ROW_COUNT, RAW_ROW_COUNT, RETRY_COUNT, "
+            f"ERROR_CODE, ERROR_DETAIL, RECEIVED_TS, VALIDATED_TS, LOAD_START_TS, LOAD_END_TS, ARCHIVE_TS FROM {t} "
+            f"WHERE BUSINESS_DATE BETWEEN TO_DATE(:a, 'YYYY-MM-DD') AND TO_DATE(:b, 'YYYY-MM-DD') ORDER BY BUSINESS_DATE, FILE_NAME", {"a": from_bd, "b": to_bd})
+        out = [self._row(r) for r in rows]
+        return [r for r in out if from_bd <= r["business_date"] <= to_bd]
+
     def stale(self, minutes: int, now: datetime | None = None) -> list[dict]:
         """Rows left in an in-progress state longer than `minutes`: the gap the loader cannot see itself."""
         try:

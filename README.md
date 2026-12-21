@@ -106,6 +106,18 @@ interfaces, the held rows per staging model, the stage 2 and target counts, and 
 stored; the ledger stopping is itself the signal, so the DAG failing, or the service being down, turns the fallback on with no
 extra wiring. The DAG's `verify` task fails the run while the ledger says fallback, so Airflow's own alerting sees it too.
 
+## File ingestion analytics
+
+`GET /integration360/files/summary?days=31&to=YYYY-MM-DD` reads the file registry for the window and FILE_SCHEMA_CONFIG, and
+returns, read-only and in one call: daily health (archived, quarantined or failed, in progress, zero-row archives, success
+rate, processing latency from received to archived), expected against received per business day (weekends and the calendar's
+holidays are never expected), the error codes by count and the files each hits, the files most often failing, recurring
+failures (same file, same code), the registry rows with retries at or above the threshold, files received days after their
+business date, archived files whose file, trailer and RAW counts disagree, the configuration inconsistencies (an empty file
+rejected although FILE_SCHEMA_CONFIG now allows zero rows for it), and the coverage both ways (configured but never seen,
+seen but not configured). The thresholds are the `files:` block of `config/rules.yml`. ARCHIVED counts as success and
+QUARANTINED, FAILED and ARCHIVE_FAILED as failure.
+
 ## The DAG as deployed
 
 `GET /integration360/dag/{dag}?date=YYYYMMDD` reads the DAG Airflow actually
