@@ -35,6 +35,9 @@ pipelines:
     domain: Accounting
     interfaces: [RECCASHACTIVITIES, CUSTODYNOSTROPOSITIONS]
     staging: []            # no staging model for cash in the dbt project yet
+    # a cash movement re-posted days later: the balance row is rewritten with today's UPD_DATE and the original AS_OF_DATE.
+    # The design names the cash summary mart; until the dbt models exist the table reads as unreadable on the Admin page, not as a count.
+    restatements: [GLD_CASH_SUMMARY@UPD_DATE/AS_OF_DATE@target]
     sla: "06:30"
   - id: file-fee
     dag_id: swp_fee_accrual
@@ -43,6 +46,8 @@ pipelines:
     domain: Accounting
     interfaces: [FEECOMPUTATION, FEEGROUP, FEEPACKAGERULE, FEEPACKAGEUSAGE]
     staging: []            # no staging model for fees in the dbt project yet
+    # a fee schedule corrected after the accrual ran: the accrual rows for earlier dates are recomputed and rewritten with today's UPD_DATE
+    restatements: [GLD_FEE_ACCRUAL@UPD_DATE/AS_OF_DATE@target]
     sla: "07:00"
   - id: file-acct
     dag_id: swp_account_processing
