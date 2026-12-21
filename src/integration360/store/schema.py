@@ -185,6 +185,44 @@ int360_rollup_daily = Table(
 )
 
 # ST-3 int360_alert_log: what the alert evaluator raised, and where it was sent.
+i360_file_state = Table(
+    "i360_file_state", metadata,                            # the registry row as last observed, per file and date: what a correction is measured against
+    Column("state_key", String(120), primary_key=True),     # business_date:file_name
+    Column("dag_id", String(200)),
+    Column("business_date", String(10), nullable=False),
+    Column("file_name", String(100), nullable=False),
+    Column("status", String(30)),
+    Column("error_code", String(100)),
+    Column("retry_count", Integer),
+    Column("file_row_count", Integer),
+    Column("raw_row_count", Integer),
+    Column("archive_ts", DateTime),
+    Column("observed_at", DateTime, nullable=False),
+    Index("ix_i360_file_state_bd", "business_date"),
+)
+
+i360_correction = Table(
+    "i360_correction", metadata,                            # a backfill or correction seen on a business date: which file, what changed, when
+    Column("correction_key", String(300), primary_key=True),
+    Column("kind", String(30), nullable=False),             # corrected_file | reloaded | regressed | rerun
+    Column("dag_id", String(200)),
+    Column("business_date", String(10), nullable=False),
+    Column("file_name", String(100)),
+    Column("before_status", String(30)),
+    Column("after_status", String(30)),
+    Column("before_error_code", String(100)),
+    Column("after_error_code", String(100)),
+    Column("before_retry", Integer),
+    Column("after_retry", Integer),
+    Column("before_rows", Integer),
+    Column("after_rows", Integer),
+    Column("run_key", String(200)),
+    Column("detail", String(600)),
+    Column("detected_at", DateTime, nullable=False),
+    Index("ix_i360_correction_dag_bd", "dag_id", "business_date"),
+    Index("ix_i360_correction_at", "detected_at"),
+)
+
 i360_collection = Table(
     "i360_collection", metadata,
     Column("collection_id", String(60), primary_key=True),

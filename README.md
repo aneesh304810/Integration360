@@ -102,6 +102,13 @@ had a row change since the window start (a corrected file re-dropped into landin
 business dates of the runs it pulled; those dates are observed again, however old, up to twenty per collection, so the verdict
 for a date follows its fix the same night. The ledger row lists them as `reobserved`.
 
+Each correction is also remembered. The observation keeps the registry row as last seen per file and date (`i360_file_state`)
+and, when the row has changed at the next observation, writes an `i360_correction`: `corrected_file` (was quarantined or
+failed, now archived, with the retry count), `reloaded` (archived again with another row count), `regressed` (was archived,
+now not), or `rerun` (a second Airflow run for the date, with the previous run's state). `GET /integration360/corrections?days=&dag_id=&date=`
+lists them, and every `/history` row carries `corrections`, `corrected_files` and `correction_kinds`, so the console can tag the
+date and say which file was corrected and from what to what.
+
 `GET /integration360/collection` is the ledger: the recent collections, each with its dates, what was pulled, how many verdicts,
 and when it failed, at which step and why (redacted). It also says `live_fallback`: true when nothing has been collected yet,
 the last collection failed or was partial, or it ended more than thirty hours ago (three cycles when the in-process scheduler

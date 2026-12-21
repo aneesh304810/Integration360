@@ -55,7 +55,24 @@ def pipelines(days: int = Query(14, ge=1, le=120)):
 @router.get("/history")
 def history_(days: int = Query(31, ge=1, le=400)):
     runs, tasks, tests = repo.recent(days)
-    return {"days": days, "dags": history(runs, tasks, tests, repo.notes(days=days), repo.verdicts(days=days))}
+    dags = history(runs, tasks, tests, repo.notes(days=days), repo.verdicts(days=days))
+    # tag the dates that were corrected: how many corrections, which kinds, which files
+    by: dict = {}
+    for c in repo.corrections(days=days + 400):
+        by.setdefault((c["dag_id"], c["business_date"]), []).append(c)
+    for dag, rows in dags.items():
+        for r in rows:
+            cs = by.get((dag, r["business_date"])) or []
+            r["corrections"] = len(cs)
+            r["corrected_files"] = sorted({c["file_name"] for c in cs if c.get("file_name")})
+            r["correction_kinds"] = sorted({c["kind"] for c in cs})
+    return {"days": days, "dags": dags}
+
+
+@router.get("/corrections")
+def corrections_(days: int = Query(31, ge=1, le=400), dag_id: str | None = None, date: str | None = None):
+    """Backfills and corrections seen: which file on which business date changed from what to what, and the reruns."""
+    return {"days": days, "corrections": repo.corrections(days, dag_id, date_param(date) if date else None)}
 
 
 @router.get("/rollups")

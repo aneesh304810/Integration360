@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import Table, and_, or_, select
 
 from . import db
-from .schema import i360_collection, i360_event, i360_lineage_edge, i360_lineage_manifest, i360_lineage_node, i360_note, i360_run, i360_task, i360_test, int360_alert_log, int360_rollup_daily, int360_saved_view, int360_verdict_snapshot
+from .schema import i360_collection, i360_correction, i360_event, i360_file_state, i360_lineage_edge, i360_lineage_manifest, i360_lineage_node, i360_note, i360_run, i360_task, i360_test, int360_alert_log, int360_rollup_daily, int360_saved_view, int360_verdict_snapshot
 
 
 def _rows(res) -> list[dict]:
@@ -183,6 +183,31 @@ def notes(dag_id: str | None = None, days: int | None = None) -> list[dict]:
 
 
 # ---------------------------------------------------------------- verdicts (ST-1), rollups (ST-2)
+def file_states(business_date: str) -> dict[str, dict]:
+    with db.engine().connect() as c:
+        rows = _rows(c.execute(select(i360_file_state).where(i360_file_state.c.business_date == business_date)))
+    return {r["file_name"]: r for r in rows}
+
+
+def save_file_states(rows: list[dict]) -> None:
+    for r in rows:
+        upsert(i360_file_state, "state_key", {**r, "state_key": f"{r['business_date']}:{r['file_name']}"[:120], "observed_at": db.now()})
+
+
+def save_correction(row: dict) -> None:
+    upsert(i360_correction, "correction_key", {**row, "detected_at": row.get("detected_at") or db.now()})
+
+
+def corrections(days: int = 31, dag_id: str | None = None, business_date: str | None = None) -> list[dict]:
+    with db.engine().connect() as c:
+        q = select(i360_correction).where(i360_correction.c.detected_at >= db.now() - timedelta(days=days))
+        if dag_id:
+            q = q.where(i360_correction.c.dag_id == dag_id)
+        if business_date:
+            q = q.where(i360_correction.c.business_date == business_date)
+        return _rows(c.execute(q.order_by(i360_correction.c.detected_at.desc())))
+
+
 def save_collection(row: dict) -> None:
     r = dict(row)
     for k in ("dates_json", "pulled_json", "sources_json"):

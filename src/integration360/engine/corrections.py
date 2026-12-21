@@ -1,0 +1,89 @@
+"""Backfills and corrections, found by comparing what the registry and Airflow say now with what they said at the last
+observation of the same business date. Nothing in the hub marks a correction; the registry keeps one row per file and date and
+overwrites it, so the only way to say "this file was corrected on this date" is to remember the row and notice it change.
+
+Kinds:
+  corrected_file   a file that was QUARANTINED, FAILED or ARCHIVE_FAILED is now ARCHIVED (the retry count usually went up)
+  reloaded         an ARCHIVED file was archived again with a different row count or a later archive time
+  regressed        a file that was ARCHIVED is now failed or in progress again
+  rerun            a second or later Airflow run for a date that already had one
+"""
+from __future__ import annotations
+
+from datetime import datetime
+
+from ..store import repo
+
+GOOD = {"ARCHIVED"}
+BAD = {"QUARANTINED", "FAILED", "ARCHIVE_FAILED"}
+
+
+def _row(r: dict, dag_id: str | None) -> dict:
+    return {"dag_id": dag_id, "business_date": r["business_date"], "file_name": r["file_name"], "status": r.get("status"), "error_code": r.get("error_code"),
+            "retry_count": int(r.get("retry_count") or 0), "file_row_count": r.get("file_row_count"), "raw_row_count": r.get("raw_row_count"), "archive_ts": r.get("archive_ts")}
+
+
+def detect_files(bd: str, registry: list[dict], dag_for, now: datetime | None = None) -> list[dict]:
+    """Compare the registry rows for the date with the stored states; record what changed; store the new states."""
+    now = now or datetime.utcnow()
+    before = repo.file_states(bd)
+    out: list[dict] = []
+    states = []
+    for r in registry:
+        fn = r["file_name"]
+        cur = _row(r, dag_for(fn))
+        states.append(cur)
+        prev = before.get(fn)
+        if not prev:
+            continue
+        ps, cs = str(prev.get("status") or ""), str(cur["status"] or "")
+        kind = None
+        if ps in BAD and cs in GOOD:
+            kind = "corrected_file"
+        elif ps in GOOD and cs in GOOD and (cur["raw_row_count"] != prev.get("raw_row_count") or (cur["archive_ts"] and prev.get("archive_ts") and cur["archive_ts"] > prev["archive_ts"])):
+            kind = "reloaded"
+        elif ps in GOOD and cs not in GOOD:
+            kind = "regressed"
+        elif ps in BAD and cs in BAD and (cur["retry_count"] > int(prev.get("retry_count") or 0) or cur["error_code"] != prev.get("error_code")):
+            kind = "corrected_file"      # tried again and failed again, possibly for another reason: still a correction attempt
+        if not kind:
+            continue
+        detail = {
+            "corrected_file": f"{fn}: was {ps}{' (' + str(prev.get('error_code')) + ')' if prev.get('error_code') else ''}, now {cs}{' (' + str(cur['error_code']) + ')' if cur['error_code'] else ''}"
+                              + (f", retry {prev.get('retry_count') or 0} to {cur['retry_count']}" if cur["retry_count"] != int(prev.get("retry_count") or 0) else ""),
+            "reloaded": f"{fn}: archived again, rows {prev.get('raw_row_count')} to {cur['raw_row_count']}",
+            "regressed": f"{fn}: was ARCHIVED, now {cs}{' (' + str(cur['error_code']) + ')' if cur['error_code'] else ''}",
+        }[kind]
+        row = {"correction_key": f"file:{bd}:{fn}:{now.strftime('%Y%m%d%H%M%S')}"[:300], "kind": kind, "dag_id": cur["dag_id"], "business_date": bd, "file_name": fn,
+               "before_status": ps, "after_status": cs, "before_error_code": prev.get("error_code"), "after_error_code": cur["error_code"],
+               "before_retry": int(prev.get("retry_count") or 0), "after_retry": cur["retry_count"], "before_rows": prev.get("raw_row_count"), "after_rows": cur["raw_row_count"],
+               "run_key": None, "detail": detail[:600], "detected_at": now}
+        repo.save_correction(row)
+        out.append(row)
+    repo.save_file_states(states)
+    return out
+
+
+def detect_reruns(bd: str, runs: list[dict], now: datetime | None = None) -> list[dict]:
+    """A dag with two or more runs for the date: every run after the first is a rerun, recorded once by its run key."""
+    now = now or datetime.utcnow()
+    out: list[dict] = []
+    by_dag: dict[str, list[dict]] = {}
+    for r in runs:
+        # only the orchestrator's runs count: a dbt result or a check posted for the same date is another source's record of the same run
+        if r.get("business_date") == bd and str(r.get("source") or "airflow") == "airflow":
+            by_dag.setdefault(r["dag_id"], []).append(r)
+    known = {c["run_key"] for c in repo.corrections(days=400, business_date=bd) if c.get("run_key")}
+    for dag, rs in by_dag.items():
+        rs = sorted(rs, key=lambda x: (x.get("started_at") or datetime.min))
+        for i in range(1, len(rs)):
+            if rs[i]["run_key"] in known:
+                continue
+            prev, cur = rs[i - 1], rs[i]
+            row = {"correction_key": f"rerun:{cur['run_key']}"[:300], "kind": "rerun", "dag_id": dag, "business_date": bd, "file_name": None,
+                   "before_status": prev.get("state"), "after_status": cur.get("state"), "before_error_code": None, "after_error_code": None, "before_retry": None, "after_retry": None,
+                   "before_rows": None, "after_rows": None, "run_key": cur["run_key"],
+                   "detail": f"run {i + 1} for the date: the previous run ended {prev.get('state')}, this one {cur.get('state') or 'is running'}"[:600], "detected_at": now}
+            repo.save_correction(row)
+            out.append(row)
+    return out

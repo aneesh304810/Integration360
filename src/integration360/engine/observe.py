@@ -92,6 +92,7 @@ def observe(src: Sources, dates: list[str], s: Settings | None = None, now: date
         configs = configs_from_contracts(src.registry.contracts())   # the registry stands in for FILE_SCHEMA_CONFIG
     stale = src.control.stale(s.stale_minutes, now) if src.control.available else []
     all_verdicts, all_gaps, all_div, all_recon, all_gates = [], [], [], {}, {}
+    all_corrections: list[dict] = []
     for bd in dates:
         registry = src.control.registry(bd) if src.control.available else []
         subs = src.loaders.submissions(bd, now) if src.loaders.available else []
@@ -122,6 +123,13 @@ def observe(src: Sources, dates: list[str], s: Settings | None = None, now: date
         contexts = [correlate(p, bd, runs=runs, tasks=tasks, tests=tests, registry=registry, held=held, submissions=subs, boxes=boxes, calls=calls,
                               listener=listener, system_events=sys_events, gate=gate, marts=marts.get(p.id), intermediate=inter.get(p.id)) for p in s.pipelines]
         all_gates[bd] = gate
+        # backfills and corrections: the registry rows against their last observed state, and reruns of the date's DAGs
+        from .corrections import detect_files, detect_reruns
+        dag_for = lambda fn, _s=s: next((p.dag_id for p in _s.pipelines if fn in {i.upper() for i in p.interfaces}), None)  # noqa: E731
+        try:
+            all_corrections += detect_files(bd, registry, dag_for, now) + detect_reruns(bd, runs, now)
+        except Exception as e:  # noqa: BLE001
+            log.warning("corrections not detected for %s: %s", bd, type(e).__name__)
         verdicts = [compute(s, ctx, configs, now) for ctx in contexts]
         for v in verdicts:
             repo.save_verdict(v)
@@ -153,6 +161,6 @@ def observe(src: Sources, dates: list[str], s: Settings | None = None, now: date
                     drifts.append(d)
     raised = alert_eval.evaluate(all_verdicts, all_gaps, all_div, drifts) if raise_alerts else []
     out = {"dates": dates, "verdicts": all_verdicts, "gaps": all_gaps, "divergences": all_div, "drifts": drifts, "alerts_raised": raised, "recon": all_recon, "gates": all_gates,
-           "sources": src.status(), "computed_at": now.isoformat()}
+           "corrections": all_corrections, "sources": src.status(), "computed_at": now.isoformat()}
     log.info("observed %s: %d verdicts, %d gaps, %d divergences, %d drifts, %d alerts", dates, len(all_verdicts), len(all_gaps), len(all_div), len(drifts), len(raised))
     return out
