@@ -24,6 +24,9 @@ pipelines:
     staging: [stg_eod_positions]
     intermediate: [int_position]
     marts: [POSITION]      # the holding mart the positions land in; prefixed with I360_TARGET_SCHEMA, or write OWNER.TABLE
+    # a position booked with the wrong quantity and corrected days later: the mart's row is rewritten with today's UPD_DATE and the
+    # original AS_OF_DATE. Confirm the business column against the mart's definition; an unknown column reads as an unreadable table.
+    restatements: [POSITION@UPD_DATE/AS_OF_DATE@target]
     sla: "06:30"
   - id: file-cash
     dag_id: swp_cash_processing
@@ -52,6 +55,8 @@ pipelines:
     intermediate: [int_account, int_account_optional_field, int_account_ud, int_client, int_client_account_linkage, int_client_tax_type_identification,
                    int_address_contact_details, int_email_contact_details,
                    int_bbh_entity_star@UPD_DATE, int_bbh_entity_hist_star@EFFECTIVE_DATE]   # the entity stars carry no BUSINESS_DATE: their own date column
+    # an account or client attribute corrected after the fact: the history star closes the old row and the current star is rewritten
+    restatements: [int_bbh_entity_hist_star@UPD_DATE/EFFECTIVE_DATE]
     sla: "06:00"
   - id: file-ca
     dag_id: swp_corporate_actions
@@ -70,6 +75,8 @@ pipelines:
     staging: [stg_taxlot]
     intermediate: [int_taxlot]
     marts: [TAXLOT]        # the lot-level holding mart; rename to the dbt relation name if it differs
+    # a lot's quantity or cost corrected days later: the mart's row is rewritten with today's UPD_DATE and the original acquisition date
+    restatements: [TAXLOT@UPD_DATE/ACQUISITION_DATE@target]
     sla: "06:45"
   - id: file-txn
     dag_id: swp_transactions_processing
@@ -80,7 +87,7 @@ pipelines:
     staging: [stg_transaction_header, stg_transaction_detail]
     intermediate: [int_bbh_open_trade_star@EFFECTIVE_DATE, int_accrued_interest@EFFECTIVE_DATE]
     # the UPD files carry corrections to earlier transactions: rows updated today with an earlier effective date are restatements
-    restatements: [int_bbh_open_trade_star@UPD_DATE/EFFECTIVE_DATE]
+    restatements: [int_bbh_open_trade_star@UPD_DATE/EFFECTIVE_DATE, int_accrued_interest@UPD_DATE/EFFECTIVE_DATE]
     sla: "06:45"
   - id: file-ref
     dag_id: swp_reference_processing
@@ -90,6 +97,8 @@ pipelines:
     interfaces: [REFERENCE, ASSETS, ASSETINVCLAS, ASSETOPTFIELDS, INTERESTRATETYPES, FUNDCUTOFF]
     staging: [stg_reference, stg_asset, stg_asset_investment_class, stg_interest_rate]
     intermediate: [int_asset, int_asset_investment_class]
+    # an instrument attribute corrected after the fact: the asset row is rewritten with today's UPD_DATE and its original business date
+    restatements: [int_asset@UPD_DATE/BUSINESS_DATE]
     sla: "06:00"
   - id: file-model
     dag_id: swp_models_processing

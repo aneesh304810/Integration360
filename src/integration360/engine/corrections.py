@@ -6,11 +6,14 @@ Kinds:
   corrected_file   a file that was QUARANTINED, FAILED or ARCHIVE_FAILED is now ARCHIVED (the retry count usually went up)
   reloaded         an ARCHIVED file was archived again with a different row count or a later archive time
   regressed        a file that was ARCHIVED is now failed or in progress again
-  rerun            a second or later Airflow run for a date that already had one
+  rerun            a second or later Airflow run for a date that already had one, on or near the date
+  backfill         a backfill job (Airflow run id backfill__) or a manual run started two or more days after the business date
+  restated         this date's load rewrote rows of earlier business dates (a configured stage 2 or mart table)
+  restated_by      rows of this date were rewritten by a later date's load
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 from ..store import repo
 
@@ -130,10 +133,15 @@ def detect_reruns(bd: str, runs: list[dict], now: datetime | None = None) -> lis
             if rs[i]["run_key"] in known:
                 continue
             prev, cur = rs[i - 1], rs[i]
-            row = {"correction_key": f"rerun:{cur['run_key']}"[:300], "kind": "rerun", "dag_id": dag, "business_date": bd, "file_name": None,
+            rid = str(cur.get("run_id") or "")
+            # Airflow names what started the run: scheduled__ is the schedule, backfill__ a backfill job, manual__ a person or an API call
+            how = "backfill" if rid.startswith("backfill__") else ("manual" if rid.startswith("manual__") else "scheduled")
+            kind = "backfill" if how == "backfill" or (how == "manual" and isinstance(cur.get("started_at"), datetime) and (cur["started_at"].date() - date.fromisoformat(bd)).days >= 2) else "rerun"
+            row = {"correction_key": f"rerun:{cur['run_key']}"[:300], "kind": kind, "dag_id": dag, "business_date": bd, "file_name": None,
                    "before_status": prev.get("state"), "after_status": cur.get("state"), "before_error_code": None, "after_error_code": None, "before_retry": None, "after_retry": None,
                    "before_rows": None, "after_rows": None, "run_key": cur["run_key"],
-                   "detail": f"run {i + 1} for the date: the previous run ended {prev.get('state')}, this one {cur.get('state') or 'is running'}"[:600], "detected_at": now}
+                   "detail": (f"{how} run {i + 1} for the date" + (f", started {cur['started_at'].date().isoformat()}" if isinstance(cur.get("started_at"), datetime) else "")
+                              + f": the previous run ended {prev.get('state')}, this one {cur.get('state') or 'is running'}")[:600], "detected_at": now}
             repo.save_correction(row)
             out.append(row)
     return out

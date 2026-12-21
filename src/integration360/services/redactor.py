@@ -13,7 +13,9 @@ _PATTERNS = [
     (re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s'\"<>]+"), "<url>"),
     (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "<email>"),
     (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{2,5})?\b"), "<ip>"),
-    (re.compile(r"\b(?:[a-z0-9-]+\.){2,}(?:com|net|org|io|internal|local|svc|corp|bank)\b(?::\d{2,5})?", re.I), "<host>"),
+    (re.compile(r"\b(?:[a-z0-9-]+\.){2,}(?:com|net|org|io|internal|local|svc|corp|bank|invalid|test|example|lan)\b(?::\d{2,5})?", re.I), "<host>"),
+    (re.compile(r"\b(?:[a-z0-9-]+\.)(?:internal|local|svc|corp|invalid|test|example|lan)\b(?::\d{2,5})?", re.I), "<host>"),   # one-label private names
+    (re.compile(r"(?i)\b(host(?:name)?|server|address)\s*[=:]?\s*(['\"])[^'\"]+\2"), r"\1 '<host>'"),                  # a driver quoting the host it could not reach
     (re.compile(r"(?i)\b(?:jdbc|oracle|postgres(?:ql)?|mysql|mssql):[^\s'\"]+"), "<connection>"),
     (re.compile(r"\b\d{9,}\b"), "<number>"),
 ]

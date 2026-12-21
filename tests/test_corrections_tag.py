@@ -50,3 +50,8 @@ def test_a_second_run_for_the_date_is_a_rerun(client, sources, observed):
     assert "run 2 for the date" in rr[0]["detail"]
     # recorded once
     assert [c for c in observe(sources, [BD], client.app.state.settings, now=datetime(2026, 12, 18, 12, 5))["corrections"] if c["kind"] == "rerun"] == []
+    # a backfill job for the date, days later, is a backfill: Airflow's run id says so, and so does a manual run two days after the date
+    ingest_airflow({"kind": "run", "dag_id": "swp_cash_processing", "run_id": "backfill__2026-12-16T04:00:00+00:00", "state": "success", "start_date": "2026-12-20T15:00:00+00:00",
+                    "end_date": "2026-12-20T15:20:00+00:00", "logical_date": f"{BD}T04:00:00+00:00", "business_date": BD})
+    bf = [c for c in observe(sources, [BD], client.app.state.settings, now=datetime(2026, 12, 20, 16, 0))["corrections"] if c["kind"] == "backfill"]
+    assert len(bf) == 1 and bf[0]["run_key"].endswith("backfill__2026-12-16T04:00:00+00:00") and bf[0]["detail"].startswith("backfill run 3 for the date, started 2026-12-20")
