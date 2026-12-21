@@ -33,6 +33,20 @@ def collect(src: Sources, dates: list[str] | None = None, since: datetime | None
     step = "pull"
     try:
         row["pulled_json"] = pull(src, since)
+        # a correction: a file re-dropped for an older date, a rerun of an older DAG run. The registry's timestamps and the
+        # pulled runs' business dates say which dates moved since the window start; those are observed again, however old,
+        # so the verdict for that date changes with the correction. Capped so a bulk reload cannot swamp one collection.
+        touched: set[str] = set(row["pulled_json"].get("run_dates") or [])
+        if src.control.available and mode != "initial":
+            try:
+                touched |= set(src.control.touched_dates(since))
+            except Exception as e:  # noqa: BLE001
+                log.warning("touched dates not read: %s", type(e).__name__)
+        added = sorted(d for d in touched if d not in dates and d <= now.date().isoformat())[-20:]
+        if added:
+            dates = sorted(set(dates) | set(added))
+            row["dates_json"] = dates
+            row["pulled_json"]["reobserved"] = added
         step = "observe"
         done, failed = [], []
         total_v = total_g = 0

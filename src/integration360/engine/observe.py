@@ -38,10 +38,16 @@ def business_dates(today: date | None = None, back: int = 1) -> list[str]:
 def pull(src: Sources, since: datetime) -> dict:
     """Pull mode: Airflow over its API, dbt from its artifacts. Push mode leaves nothing to do here."""
     n_air = n_dbt = 0
+    run_dates: set[str] = set()
     if src.airflow.available:
         for ev in src.airflow.pull(since):
             try:
                 ingest_airflow(ev); n_air += 1
+                bd = str(ev.get("business_date") or "")
+                if len(bd) == 8 and bd.isdigit():
+                    bd = f"{bd[:4]}-{bd[4:6]}-{bd[6:]}"
+                if len(bd) == 10:
+                    run_dates.add(bd)
             except ValueError:
                 continue
     if src.dbt.available:
@@ -74,7 +80,7 @@ def pull(src: Sources, since: datetime) -> dict:
                 n_man += 1
             except Exception as e:  # noqa: BLE001
                 log.warning("lineage build failed for %s: %s", m["dag_id"], type(e).__name__)
-    return {"airflow_events": n_air, "dbt_runs": n_dbt, "manifests": n_man, "splunk_events": n_spl, "archive_events": n_arc}
+    return {"airflow_events": n_air, "dbt_runs": n_dbt, "manifests": n_man, "splunk_events": n_spl, "archive_events": n_arc, "run_dates": sorted(run_dates)}
 
 
 def observe(src: Sources, dates: list[str], s: Settings | None = None, now: datetime | None = None, raise_alerts: bool = True) -> dict:

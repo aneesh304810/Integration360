@@ -55,6 +55,29 @@ class OracleControlReader:
         out = [self._row(r) for r in rows]
         return [r for r in out if from_bd <= r["business_date"] <= to_bd]
 
+    def touched_dates(self, since: datetime) -> list[str]:
+        """Business dates with a registry row that moved since `since`: a corrected file re-dropped into landing, a retry, an
+        archive-only recovery. The collection re-observes those dates, however old, so a correction changes the verdict."""
+        try:
+            t = qualified("file_registry")
+        except ValueError:
+            return []
+        rows = self.src.query(
+            f"SELECT DISTINCT BUSINESS_DATE FROM {t} WHERE RECEIVED_TS >= :s OR VALIDATED_TS >= :s OR LOAD_START_TS >= :s OR LOAD_END_TS >= :s OR ARCHIVE_TS >= :s",
+            {"s": since.replace(tzinfo=None)})
+        cut = since.replace(tzinfo=None)
+        out = set()
+        for r in rows:
+            bd = r.get("business_date")
+            bd = bd.date().isoformat() if isinstance(bd, datetime) else str(bd or "")[:10]
+            # the fake answers with whole rows; a real query answers dates only. Either way keep what moved after the cut.
+            stamps = [r.get(k) for k in ("received_ts", "validated_ts", "load_start_ts", "load_end_ts", "archive_ts")]
+            if any(isinstance(x, datetime) for x in stamps) and not any(isinstance(x, datetime) and x >= cut for x in stamps):
+                continue
+            if bd:
+                out.add(bd)
+        return sorted(out)
+
     def stale(self, minutes: int, now: datetime | None = None) -> list[dict]:
         """Rows left in an in-progress state longer than `minutes`: the gap the loader cannot see itself."""
         try:

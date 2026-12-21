@@ -97,6 +97,11 @@ Two ways fill the store, both through the same collection ledger (`i360_collecti
 - **the in-process cycle** (`I360_OBSERVE_EVERY_S`), which now writes the same ledger row with mode `cycle`. Set it to 0 when
   the DAG is the collector, or keep both: the ledger shows which one last filled the store.
 
+A correction is found by movement, not by the calendar. After the pull, the collection asks the registry which business dates
+had a row change since the window start (a corrected file re-dropped into landing, a retry, an archive recovery) and takes the
+business dates of the runs it pulled; those dates are observed again, however old, up to twenty per collection, so the verdict
+for a date follows its fix the same night. The ledger row lists them as `reobserved`.
+
 `GET /integration360/collection` is the ledger: the recent collections, each with its dates, what was pulled, how many verdicts,
 and when it failed, at which step and why (redacted). It also says `live_fallback`: true when nothing has been collected yet,
 the last collection failed or was partial, or it ended more than thirty hours ago (three cycles when the in-process scheduler
