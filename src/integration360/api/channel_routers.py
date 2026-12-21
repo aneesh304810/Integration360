@@ -107,6 +107,14 @@ def api_calls(request: Request, date: str | None = None, route: str | None = Non
     return {"business_date": bd, "stats": st, "calls": calls[-limit:], "source": {"gateway": src.gateway.available, "reason": src.gateway.reason}}
 
 
+@router.get("/rules")
+def rules(request: Request, date: str | None = None, dag_id: str | None = None):
+    """The transformation rules reconciled for the date: per pipeline and model, each derived column with its rule, the test
+    that guards it and its result, the rows held on it, and the rows through the stages."""
+    from ..engine.rules_recon import rules_for
+    return rules_for(conf(request), sources(request), date_param(date), dag_id)
+
+
 @router.get("/recon")
 def recon(request: Request, date: str | None = None, dag_id: str | None = None):
     """Promised against loaded against passed, per interface, from the live sources for the date."""
