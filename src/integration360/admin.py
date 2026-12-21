@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import glob
 import os
+import time
 import re
 import stat
 from datetime import date, datetime
@@ -308,8 +309,33 @@ def check(key: str, transport: httpx.BaseTransport | None = None) -> dict:
     return _r(None, "unknown connector")
 
 
-def check_all(transport: httpx.BaseTransport | None = None) -> list[dict]:
-    return [{"key": c["key"], "title": c["title"], **check(c["key"], transport)} for c in CONNECTORS]
+def check_all(transport: httpx.BaseTransport | None = None, timeout_s: float = 20.0, parallel: bool = True) -> list[dict]:
+    """Every connector's check. In parallel, each under a time limit: an Oracle connect that hangs or a gateway that never
+    answers reports "timed out" instead of holding the whole page. The store check runs first and alone, because it resets
+    the engine the other checks use."""
+    out: dict[str, dict] = {}
+    rest = [c for c in CONNECTORS if c["key"] != "store"]
+    store = next((c for c in CONNECTORS if c["key"] == "store"), None)
+    if store:
+        out["store"] = {"key": "store", "title": store["title"], **check("store", transport)}
+    if not parallel:
+        for c in rest:
+            out[c["key"]] = {"key": c["key"], "title": c["title"], **check(c["key"], transport)}
+    else:
+        from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
+        pool = ThreadPoolExecutor(max_workers=min(8, len(rest) or 1), thread_name_prefix="i360-check")
+        futures = {c["key"]: pool.submit(check, c["key"], transport) for c in rest}
+        deadline = time.monotonic() + timeout_s
+        for c in rest:
+            try:
+                r = futures[c["key"]].result(timeout=max(0.0, deadline - time.monotonic()))
+            except FutTimeout:
+                r = _r(False, f"timed out after {int(timeout_s)}s: the address does not answer or a firewall drops the connection")
+            except Exception as ex:  # noqa: BLE001
+                r = _r(False, f"check failed: {type(ex).__name__}")
+            out[c["key"]] = {"key": c["key"], "title": c["title"], **r}
+        pool.shutdown(wait=False)      # a hung check finishes in the background; the page is not held for it
+    return [out[c["key"]] for c in CONNECTORS if c["key"] in out]
 
 
 def _r(ok, detail: str, extra: dict | None = None) -> dict:
