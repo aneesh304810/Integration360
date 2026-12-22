@@ -12,6 +12,22 @@ from zoneinfo import ZoneInfo
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+PKG = Path(__file__).resolve().parent
+
+
+def config_path(path: str) -> Path:
+    """Where a config file is. An absolute path is taken as given. A relative one such as config/pipelines.yml is looked for
+    under the root (the standalone repository), then under the root's config/integration360/ (a host application's own copy
+    of the file, which wins over the vendored one), then under the package's own config/ (the vendored copy). The first that
+    exists; else the root path, so a caller's "not found" names a sensible place."""
+    p = Path(path)
+    if p.is_absolute():
+        return p
+    name = p.name
+    for cand in (ROOT / p, ROOT / "config" / "integration360" / name, PKG / "config" / name):
+        if cand.exists():
+            return cand
+    return ROOT / p
 
 
 def oracle_connection(dsn: str, user: str = "", password: str = "") -> tuple[str, str, str]:
@@ -240,9 +256,7 @@ _DEFAULT_THRESHOLDS = {"stale_registry_minutes": 90, "listener_stall_minutes": 2
 
 
 def load_rules(path: str) -> dict:
-    p = Path(path)
-    if not p.is_absolute():
-        p = ROOT / p
+    p = config_path(path)
     if not p.exists():
         return {}
     doc = yaml.safe_load(p.read_text()) or {}
@@ -250,9 +264,7 @@ def load_rules(path: str) -> dict:
 
 
 def load_pipelines(path: str, accounting_domains: set | None = None) -> list[Pipeline]:
-    p = Path(path)
-    if not p.is_absolute():
-        p = ROOT / p
+    p = config_path(path)
     if not p.exists():
         return []
     doc = yaml.safe_load(p.read_text()) or {}

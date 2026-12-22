@@ -57,7 +57,7 @@ def pull(src: Sources, since: datetime, progress=None) -> dict:
                     run_dates.add(bd)
             except ValueError:
                 continue
-        tell("pulled_source", {"source": "airflow", "n": n_air})
+        tell("pulled_source", {"source": "airflow", "n": n_air, "reason": (getattr(src.airflow, "reason", "") or "") if not n_air else ""})
     if src.dbt.available:
         tell("pulling", {"source": "dbt"})
         for payload in src.dbt.pull(since):

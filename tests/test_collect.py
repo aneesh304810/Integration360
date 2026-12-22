@@ -103,3 +103,22 @@ def test_collect_cli_prints_a_bar_on_a_terminal_and_lines_elsewhere(capsys):
     tell("pulled", {"airflow_events": 9, "seconds": 1.0}); tell("observed", {"date": "2026-12-16", "n": 1, "of": 1, "verdicts": 16, "red": 2, "gaps": 0, "seconds": 3.2})
     out = capsys.readouterr().out
     assert "\r" not in out and "[" not in out and "  1/1  2026-12-16 verdicts=16 red=2" in out and "done: 16 verdicts" in out
+
+
+def test_config_files_resolve_to_the_host_copy_then_the_vendored_one(tmp_path, monkeypatch):
+    """Run from inside a host application the package is vendored into, config/pipelines.yml is not under that root: the
+    host's config/integration360/ copy wins, then the package's own config/."""
+    import shutil
+    from integration360 import config as cfg
+    pkg = tmp_path / "vendored" / "integration360"; (pkg / "config").mkdir(parents=True)     # the package as a host vendors it: with its config/ inside
+    shutil.copy(cfg.ROOT / "config" / "pipelines.yml", pkg / "config" / "pipelines.yml")
+    monkeypatch.setattr(cfg, "PKG", pkg)
+    monkeypatch.setattr(cfg, "ROOT", tmp_path)                 # a root with no config/ of its own
+    p = cfg.config_path("config/pipelines.yml")
+    assert p == pkg / "config" / "pipelines.yml" and p.exists()
+    assert len(cfg.load_pipelines("config/pipelines.yml")) > 0
+    host = tmp_path / "config" / "integration360"; host.mkdir(parents=True)
+    (host / "pipelines.yml").write_text("pipelines:\n  - id: only\n    name: Only\n    channel: file\n    dag_id: d\n")
+    assert cfg.config_path("config/pipelines.yml") == host / "pipelines.yml"
+    assert [x.id for x in cfg.load_pipelines("config/pipelines.yml")] == ["only"]
+    assert cfg.config_path(str(tmp_path / "x.yml")) == tmp_path / "x.yml"

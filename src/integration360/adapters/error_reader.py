@@ -54,10 +54,8 @@ def load_taxonomy(path: str | None = None) -> list[dict]:
 
     import yaml
 
-    from ..config import ROOT, settings
-    p = Path(path or settings().taxonomy_file)
-    if not p.is_absolute():
-        p = ROOT / p
+    from ..config import config_path, settings
+    p = config_path(path or settings().taxonomy_file)
     if not p.exists():
         return BUILTIN
     doc = yaml.safe_load(p.read_text()) or {}
