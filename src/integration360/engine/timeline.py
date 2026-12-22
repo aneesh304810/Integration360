@@ -1,0 +1,87 @@
+"""Time travel on one pipeline and business date: everything Integration 360 saw about the date, in the order it saw it, and the
+state of the date as it stood at any moment. The store keeps the latest of most things; the history tables keep each change of
+the verdict and of the counts, the corrections keep each change of a file, the runs keep when the orchestrator ran, the notes keep
+what people wrote. Replaying them up to a moment gives the date as it looked then; the difference between two moments is what
+changed in between."""
+from __future__ import annotations
+
+from datetime import datetime
+
+from ..store import repo
+
+
+def _iso(v):
+    return v.isoformat(timespec="seconds") if isinstance(v, datetime) else (str(v) if v else None)
+
+
+def events_for(dag_id: str, bd: str) -> list[dict]:
+    out: list[dict] = []
+    for v in repo.verdict_history(dag_id, bd):
+        out.append({"at": v["computed_at"], "kind": "verdict", "status": v["status"], "title": f"verdict {v['status']}: {v.get('reason') or ''}".strip(),
+                    "detail": {k: v.get(k) for k in ("completeness", "timeliness", "correctness", "closed", "failed_task", "error_code", "held_rows", "failing_checks", "reason")}})
+    for r in repo.recon_history(dag_id, bd):
+        out.append({"at": r["observed_at"], "kind": "counts", "interface": r["interface"], "status": r.get("status"),
+                    "title": f"{r['interface']}: {r.get('status') or ''} promised {r.get('promised')} loaded {r.get('loaded')} passed {r.get('passed')} merged {r.get('merged')} landed {r.get('landed')}",
+                    "detail": {k: r.get(k) for k in ("status", "promised", "loaded", "staged", "held", "passed", "merged", "landed", "ok")}})
+    for c in repo.corrections(days=4000, dag_id=dag_id, business_date=bd):
+        out.append({"at": c["detected_at"], "kind": "correction", "subkind": c["kind"], "file_name": c.get("file_name"), "title": c.get("detail") or c["kind"],
+                    "detail": {k: c.get(k) for k in ("kind", "file_name", "before_status", "after_status", "before_error_code", "after_error_code", "before_retry", "after_retry", "before_rows", "after_rows", "run_key")}})
+    for run in repo.runs_for(dag_id, 50, bd):
+        out.append({"at": run.get("started_at") or run.get("received_at"), "kind": "run", "run_key": run.get("run_key"), "status": run.get("state"),
+                    "title": f"run {str(run.get('run_id') or '').split('__')[0] or ''} {run.get('state') or ''}".strip(),
+                    "detail": {"run_id": run.get("run_id"), "state": run.get("state"), "started_at": _iso(run.get("started_at")), "ended_at": _iso(run.get("ended_at")),
+                               "tasks": [{"task_id": t.get("task_id"), "state": t.get("state"), "error_code": t.get("error_code")} for t in run.get("tasks") or [] if t.get("state") in ("failed", "upstream_failed")][:10]}})
+    for n in repo.notes(dag_id):
+        if n.get("business_date") == bd:
+            out.append({"at": n.get("created_at"), "kind": "note", "title": (n.get("root_cause") or "")[:200], "detail": {"root_cause": n.get("root_cause"), "action": n.get("action"), "author": n.get("author")}})
+    out = [e for e in out if isinstance(e.get("at"), datetime)]
+    out.sort(key=lambda e: e["at"])
+    for e in out:
+        e["at"] = _iso(e["at"])
+    return out
+
+
+def state_at(events: list[dict], as_of: str | None) -> dict:
+    """The date as it stood at `as_of` (ISO), replaying the events up to it: the verdict then, each interface's counts then,
+    the corrections seen by then, the runs by then, the notes by then."""
+    cut = as_of or "9999"
+    seen = [e for e in events if e["at"] <= cut]
+    verdict = next((e for e in reversed(seen) if e["kind"] == "verdict"), None)
+    counts: dict[str, dict] = {}
+    for e in seen:
+        if e["kind"] == "counts":
+            counts[e["interface"]] = {"interface": e["interface"], **e["detail"], "as_of": e["at"]}
+    return {"as_of": as_of, "verdict": ({"at": verdict["at"], "status": verdict["status"], **verdict["detail"]} if verdict else None),
+            "counts": sorted(counts.values(), key=lambda x: x["interface"]),
+            "corrections": [e for e in seen if e["kind"] == "correction"], "runs": [e for e in seen if e["kind"] == "run"], "notes": [e for e in seen if e["kind"] == "note"],
+            "events_seen": len(seen)}
+
+
+def diff(a: dict, b: dict) -> dict:
+    """What changed between two states: the verdict fields that differ, the interfaces whose counts differ, the corrections and runs added."""
+    out = {"verdict": [], "counts": [], "corrections_added": [], "runs_added": []}
+    va, vb = a.get("verdict") or {}, b.get("verdict") or {}
+    for k in ("status", "completeness", "timeliness", "correctness", "closed", "failed_task", "error_code", "held_rows", "failing_checks", "reason"):
+        if (va.get(k) or None) != (vb.get(k) or None):
+            out["verdict"].append({"field": k, "from": va.get(k), "to": vb.get(k)})
+    ca = {c["interface"]: c for c in a.get("counts") or []}
+    for c in b.get("counts") or []:
+        p = ca.get(c["interface"]) or {}
+        changed = {k: {"from": p.get(k), "to": c.get(k)} for k in ("status", "promised", "loaded", "staged", "held", "passed", "merged", "landed") if (p.get(k) if p.get(k) is not None else None) != (c.get(k) if c.get(k) is not None else None)}
+        if changed:
+            out["counts"].append({"interface": c["interface"], "changed": changed})
+    seen_a = {e["at"] + (e.get("title") or "") for e in a.get("corrections") or []}
+    out["corrections_added"] = [e for e in b.get("corrections") or [] if e["at"] + (e.get("title") or "") not in seen_a]
+    runs_a = {e.get("run_key") for e in a.get("runs") or []}
+    out["runs_added"] = [e for e in b.get("runs") or [] if e.get("run_key") not in runs_a]
+    return out
+
+
+def timeline(dag_id: str, bd: str, as_of: str | None = None, compare: str | None = None) -> dict:
+    events = events_for(dag_id, bd)
+    now_state = state_at(events, None)
+    then = state_at(events, as_of) if as_of else None
+    other = state_at(events, compare) if compare else None
+    return {"dag_id": dag_id, "business_date": bd, "events": events, "moments": [e["at"] for e in events], "now": now_state, "as_of": then,
+            "compare": other, "diff": (diff(other if other else then, now_state) if (then or other) else None) if not (then and other) else diff(other, then),
+            "first_seen": events[0]["at"] if events else None, "last_seen": events[-1]["at"] if events else None}

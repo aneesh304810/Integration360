@@ -135,10 +135,14 @@ def observe(src: Sources, dates: list[str], s: Settings | None = None, now: date
         verdicts = [compute(s, ctx, configs, now) for ctx in contexts]
         for v in verdicts:
             repo.save_verdict(v)
+            repo.record_verdict_history(v, now)
         for r in rollup(verdicts, bd):
             repo.save_rollup(r)
         from .reconciler import reconcile
         all_recon[bd] = {ctx["pipeline"].dag_id: reconcile(ctx) for ctx in contexts}
+        for dag, rows in all_recon[bd].items():
+            if rows:
+                repo.record_recon_history(dag, bd, rows, now)
         landing = src.landing.files() if src.landing.available else []
         all_gaps += detect(s, bd, contexts, configs, stale if bd == dates[-1] else [], now, landing=landing, registry=registry)
         all_verdicts += verdicts

@@ -185,6 +185,44 @@ int360_rollup_daily = Table(
 )
 
 # ST-3 int360_alert_log: what the alert evaluator raised, and where it was sent.
+i360_verdict_history = Table(
+    "i360_verdict_history", metadata,                       # every verdict a date ever had, appended when it changed: time travel reads this
+    Column("history_key", String(300), primary_key=True),   # dag_id:business_date:computed_at
+    Column("dag_id", String(200), nullable=False),
+    Column("business_date", String(10), nullable=False),
+    Column("status", String(8)),
+    Column("completeness", String(12)),
+    Column("timeliness", String(12)),
+    Column("correctness", String(12)),
+    Column("closed", String(8)),
+    Column("failed_task", String(200)),
+    Column("error_code", String(100)),
+    Column("held_rows", Integer),
+    Column("failing_checks", Integer),
+    Column("reason", String(400)),
+    Column("computed_at", DateTime, nullable=False),
+    Index("ix_i360_vh_dag_bd", "dag_id", "business_date"),
+)
+
+i360_recon_history = Table(
+    "i360_recon_history", metadata,                         # the counts through the stages as seen at each observation, appended when they changed
+    Column("history_key", String(300), primary_key=True),   # dag_id:business_date:interface:observed_at
+    Column("dag_id", String(200), nullable=False),
+    Column("business_date", String(10), nullable=False),
+    Column("interface", String(100)),
+    Column("status", String(30)),
+    Column("promised", Integer),
+    Column("loaded", Integer),
+    Column("staged", Integer),
+    Column("held", Integer),
+    Column("passed", Integer),
+    Column("merged", Integer),
+    Column("landed", Integer),
+    Column("ok", String(5)),
+    Column("observed_at", DateTime, nullable=False),
+    Index("ix_i360_rh_dag_bd", "dag_id", "business_date"),
+)
+
 i360_file_state = Table(
     "i360_file_state", metadata,                            # the registry row as last observed, per file and date: what a correction is measured against
     Column("state_key", String(120), primary_key=True),     # business_date:file_name

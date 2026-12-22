@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import Table, and_, or_, select
 
 from . import db
-from .schema import i360_collection, i360_correction, i360_event, i360_file_state, i360_lineage_edge, i360_lineage_manifest, i360_lineage_node, i360_note, i360_run, i360_task, i360_test, int360_alert_log, int360_rollup_daily, int360_saved_view, int360_verdict_snapshot
+from .schema import i360_collection, i360_correction, i360_event, i360_file_state, i360_recon_history, i360_verdict_history, i360_lineage_edge, i360_lineage_manifest, i360_lineage_node, i360_note, i360_run, i360_task, i360_test, int360_alert_log, int360_rollup_daily, int360_saved_view, int360_verdict_snapshot
 
 
 def _rows(res) -> list[dict]:
@@ -183,6 +183,54 @@ def notes(dag_id: str | None = None, days: int | None = None) -> list[dict]:
 
 
 # ---------------------------------------------------------------- verdicts (ST-1), rollups (ST-2)
+VERDICT_FIELDS = ("status", "completeness", "timeliness", "correctness", "closed", "failed_task", "error_code", "held_rows", "failing_checks", "reason")
+RECON_FIELDS = ("status", "promised", "loaded", "staged", "held", "passed", "merged", "landed", "ok")
+
+
+def record_verdict_history(v: dict, at: datetime) -> bool:
+    """Append the verdict when it differs from the last one recorded for the dag and date. Returns whether it was appended."""
+    with db.engine().connect() as c:
+        last = _rows(c.execute(select(i360_verdict_history).where(and_(i360_verdict_history.c.dag_id == v["dag_id"], i360_verdict_history.c.business_date == v["business_date"]))
+                               .order_by(i360_verdict_history.c.computed_at.desc()).limit(1)))
+    if last and all((last[0].get(k) or None) == (v.get(k) or None) for k in VERDICT_FIELDS):
+        return False
+    row = {k: v.get(k) for k in VERDICT_FIELDS}
+    row.update(history_key=f"{v['dag_id']}:{v['business_date']}:{at.strftime('%Y%m%d%H%M%S%f')}"[:300], dag_id=v["dag_id"], business_date=v["business_date"], computed_at=at)
+    upsert(i360_verdict_history, "history_key", row)
+    return True
+
+
+def record_recon_history(dag_id: str, business_date: str, rows: list[dict], at: datetime) -> int:
+    """Append each interface's counts when they differ from the last recorded. Returns how many were appended."""
+    with db.engine().connect() as c:
+        prev = _rows(c.execute(select(i360_recon_history).where(and_(i360_recon_history.c.dag_id == dag_id, i360_recon_history.c.business_date == business_date))
+                               .order_by(i360_recon_history.c.observed_at)))
+    last = {}
+    for r in prev:
+        last[r["interface"]] = r
+    n = 0
+    for r in rows:
+        iface = str(r.get("interface") or "")
+        cur = {k: (("true" if r[k] else "false") if k == "ok" and r.get(k) is not None else r.get(k)) for k in RECON_FIELDS}
+        p = last.get(iface)
+        if p and all((p.get(k) if p.get(k) is not None else None) == (cur.get(k) if cur.get(k) is not None else None) for k in RECON_FIELDS):
+            continue
+        upsert(i360_recon_history, "history_key", {**cur, "history_key": f"{dag_id}:{business_date}:{iface}:{at.strftime('%Y%m%d%H%M%S%f')}"[:300], "dag_id": dag_id,
+                                                   "business_date": business_date, "interface": iface[:100], "observed_at": at})
+        n += 1
+    return n
+
+
+def verdict_history(dag_id: str, business_date: str) -> list[dict]:
+    with db.engine().connect() as c:
+        return _rows(c.execute(select(i360_verdict_history).where(and_(i360_verdict_history.c.dag_id == dag_id, i360_verdict_history.c.business_date == business_date)).order_by(i360_verdict_history.c.computed_at)))
+
+
+def recon_history(dag_id: str, business_date: str) -> list[dict]:
+    with db.engine().connect() as c:
+        return _rows(c.execute(select(i360_recon_history).where(and_(i360_recon_history.c.dag_id == dag_id, i360_recon_history.c.business_date == business_date)).order_by(i360_recon_history.c.observed_at)))
+
+
 def file_states(business_date: str) -> dict[str, dict]:
     with db.engine().connect() as c:
         rows = _rows(c.execute(select(i360_file_state).where(i360_file_state.c.business_date == business_date)))

@@ -21,6 +21,16 @@ def runs(dag_id: str, limit: int = Query(20, ge=1, le=200), business_date: str |
     return {"dag_id": dag_id, "runs": rs, "verdicts": repo.verdicts(dag_id=dag_id, days=45)}
 
 
+@router.get("/timeline/{dag_id}")
+def timeline_(dag_id: str, date: str | None = None, business_date: str | None = None, as_of: str | None = None, compare: str | None = None):
+    """Time travel on one pipeline and date: every event in the order it was seen (verdict changes, count changes, corrections, runs,
+    notes), the date as it stands now, and, with as_of, as it stood at that moment plus what changed since; with as_of and compare,
+    the difference between the two moments."""
+    from ..engine.timeline import timeline
+    bd = date_param(date or business_date)
+    return timeline(dag_id, bd, as_of, compare)
+
+
 @router.get("/dag/{dag_id}")
 def dag(request: Request, dag_id: str, business_date: str | None = None, date: str | None = None):
     """The deployed DAG as Airflow runs it (serialised DAG, or the REST task list): tasks, edges, types, each task's dbt selector
