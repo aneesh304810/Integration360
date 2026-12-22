@@ -17,14 +17,14 @@ PKG = Path(__file__).resolve().parent
 
 def config_path(path: str) -> Path:
     """Where a config file is. An absolute path is taken as given. A relative one such as config/pipelines.yml is looked for
-    under the root (the standalone repository), then under the root's config/integration360/ (a host application's own copy
-    of the file, which wins over the vendored one), then under the package's own config/ (the vendored copy). The first that
-    exists; else the root path, so a caller's "not found" names a sensible place."""
+    under the root (the standalone repository), then under config/integration360/ beside the package or under the root (a
+    host application's own copy of the file, which wins over the vendored one), then under the package's own config/ (the
+    vendored copy). The first that exists; else the root path, so a caller's "not found" names a sensible place."""
     p = Path(path)
     if p.is_absolute():
         return p
     name = p.name
-    for cand in (ROOT / p, ROOT / "config" / "integration360" / name, PKG / "config" / name):
+    for cand in (ROOT / p, PKG.parent / "config" / "integration360" / name, ROOT / "config" / "integration360" / name, PKG / "config" / name):
         if cand.exists():
             return cand
     return ROOT / p

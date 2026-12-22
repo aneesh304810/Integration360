@@ -117,6 +117,10 @@ def test_config_files_resolve_to_the_host_copy_then_the_vendored_one(tmp_path, m
     p = cfg.config_path("config/pipelines.yml")
     assert p == pkg / "config" / "pipelines.yml" and p.exists()
     assert len(cfg.load_pipelines("config/pipelines.yml")) > 0
+    beside = pkg.parent / "config" / "integration360"; beside.mkdir(parents=True)     # the host's copy beside the package wins
+    (beside / "pipelines.yml").write_text("pipelines:\n  - id: beside\n    name: Beside\n    channel: file\n    dag_id: d\n")
+    assert [x.id for x in cfg.load_pipelines("config/pipelines.yml")] == ["beside"]
+    (beside / "pipelines.yml").unlink()
     host = tmp_path / "config" / "integration360"; host.mkdir(parents=True)
     (host / "pipelines.yml").write_text("pipelines:\n  - id: only\n    name: Only\n    channel: file\n    dag_id: d\n")
     assert cfg.config_path("config/pipelines.yml") == host / "pipelines.yml"
