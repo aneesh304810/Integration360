@@ -14,8 +14,37 @@ def _iso(v):
     return v.isoformat(timespec="seconds") if isinstance(v, datetime) else (str(v) if v else None)
 
 
-def events_for(dag_id: str, bd: str) -> list[dict]:
+def file_events(src, pipeline, bd: str) -> list[dict]:
+    """The hub's own history of the date's files, from the registry row's timestamps: received, validated or quarantined, loaded,
+    archived. These moments exist from the day the hub started, before Integration 360 first looked, so time travel reaches back
+    to them with nothing stored here."""
     out: list[dict] = []
+    if src is None or pipeline is None or not getattr(src.control, "available", False):
+        return out
+    want = {i.upper() for i in (pipeline.interfaces or ())}
+    for r in src.control.registry(bd):
+        fn = str(r.get("file_name") or "").upper()
+        if want and fn not in want:
+            continue
+        st = str(r.get("status") or "").upper()
+        if r.get("received_ts"):
+            out.append({"at": r["received_ts"], "kind": "file", "interface": fn, "status": "RECEIVED", "title": f"{fn}: file received{(' (retry ' + str(r.get('retry_count')) + ')') if r.get('retry_count') else ''}",
+                        "detail": {"status": "RECEIVED", "retry": r.get("retry_count")}})
+        if r.get("validated_ts"):
+            bad = st == "QUARANTINED" or (r.get("error_code") and st not in ("ARCHIVED",))
+            out.append({"at": r["validated_ts"], "kind": "file", "interface": fn, "status": "QUARANTINED" if bad else "VALIDATED",
+                        "title": f"{fn}: {'quarantined, ' + str(r.get('error_code') or '') if bad else 'validated, ' + str(r.get('file_row_count') or 0) + ' rows promised'}",
+                        "detail": {"status": "QUARANTINED" if bad else "VALIDATED", "file_rows": r.get("file_row_count"), "trailer_rows": r.get("trailer_row_count"), "error_code": r.get("error_code"), "error_detail": r.get("error_detail")}})
+        if r.get("load_end_ts"):
+            out.append({"at": r["load_end_ts"], "kind": "file", "interface": fn, "status": "LOADED", "title": f"{fn}: {r.get('raw_row_count') or 0} rows loaded into RAW",
+                        "detail": {"status": "LOADED", "raw_rows": r.get("raw_row_count")}})
+        if r.get("archive_ts"):
+            out.append({"at": r["archive_ts"], "kind": "file", "interface": fn, "status": "ARCHIVED", "title": f"{fn}: archived", "detail": {"status": "ARCHIVED"}})
+    return out
+
+
+def events_for(dag_id: str, bd: str, src=None, pipeline=None) -> list[dict]:
+    out: list[dict] = file_events(src, pipeline, bd)
     for v in repo.verdict_history(dag_id, bd):
         out.append({"at": v["computed_at"], "kind": "verdict", "status": v["status"], "title": f"verdict {v['status']}: {v.get('reason') or ''}".strip(),
                     "detail": {k: v.get(k) for k in ("completeness", "timeliness", "correctness", "closed", "failed_task", "error_code", "held_rows", "failing_checks", "reason")}})
@@ -77,24 +106,25 @@ def diff(a: dict, b: dict) -> dict:
     return out
 
 
-def timelines(pipelines, bd: str, as_of: str | None = None, compare: str | None = None) -> dict:
+def timelines(pipelines, bd: str, as_of: str | None = None, compare: str | None = None, src=None) -> dict:
     """Time travel across every pipeline for one business date: each pipeline's events, its state now and at the moment asked, and
     what changed; plus the union of moments so one slider can stand every pipeline at the same instant."""
     out = []
     moments: set[str] = set()
     for p in pipelines:
-        t = timeline(p.dag_id, bd, as_of, compare)
+        t = timeline(p.dag_id, bd, as_of, compare, src=src, pipeline=p)
         moments.update(t["moments"])
         out.append({"pipeline_id": p.id, "dag_id": p.dag_id, "name": p.name, "channel": p.channel, "events": t["events"], "now": t["now"], "as_of": t["as_of"], "compare": t["compare"], "diff": t["diff"],
                     "first_seen": t["first_seen"], "last_seen": t["last_seen"]})
     return {"business_date": bd, "as_of": as_of, "compare": compare, "moments": sorted(moments), "pipelines": out}
 
 
-def timeline(dag_id: str, bd: str, as_of: str | None = None, compare: str | None = None) -> dict:
-    events = events_for(dag_id, bd)
+def timeline(dag_id: str, bd: str, as_of: str | None = None, compare: str | None = None, src=None, pipeline=None) -> dict:
+    events = events_for(dag_id, bd, src, pipeline)
     now_state = state_at(events, None)
     then = state_at(events, as_of) if as_of else None
     other = state_at(events, compare) if compare else None
     return {"dag_id": dag_id, "business_date": bd, "events": events, "moments": [e["at"] for e in events], "now": now_state, "as_of": then,
+            "file_moments": sum(1 for e in events if e["kind"] == "file"),
             "compare": other, "diff": (diff(other if other else then, now_state) if (then or other) else None) if not (then and other) else diff(other, then),
             "first_seen": events[0]["at"] if events else None, "last_seen": events[-1]["at"] if events else None}

@@ -26,17 +26,18 @@ def timelines_(request: Request, date: str | None = None, business_date: str | N
     """Time travel across every pipeline for one business date (see /timeline/{dag_id} for one)."""
     from ..engine.timeline import timelines
     bd = date_param(date or business_date)
-    return timelines(conf(request).pipelines, bd, as_of, compare)
+    return timelines(conf(request).pipelines, bd, as_of, compare, src=sources(request))
 
 
 @router.get("/timeline/{dag_id}")
-def timeline_(dag_id: str, date: str | None = None, business_date: str | None = None, as_of: str | None = None, compare: str | None = None):
+def timeline_(request: Request, dag_id: str, date: str | None = None, business_date: str | None = None, as_of: str | None = None, compare: str | None = None):
     """Time travel on one pipeline and date: every event in the order it was seen (verdict changes, count changes, corrections, runs,
     notes), the date as it stands now, and, with as_of, as it stood at that moment plus what changed since; with as_of and compare,
     the difference between the two moments."""
     from ..engine.timeline import timeline
     bd = date_param(date or business_date)
-    return timeline(dag_id, bd, as_of, compare)
+    s = conf(request)
+    return timeline(dag_id, bd, as_of, compare, src=sources(request), pipeline=s.pipeline(dag_id))
 
 
 @router.get("/dag/{dag_id}")

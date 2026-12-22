@@ -66,3 +66,14 @@ def test_timelines_cover_every_pipeline_with_one_set_of_moments(client, sources,
     first = t["moments"][0]
     t2 = client.get("/integration360/timelines", params={"date": BD, "as_of": first}).json()
     assert all(p["as_of"] is not None and p["diff"] is not None for p in t2["pipelines"])
+
+
+def test_the_registrys_own_timestamps_give_the_earliest_moments(client, sources, observed):
+    t = client.get("/integration360/timeline/swp_cash_processing", params={"date": BD}).json()
+    files = [e for e in t["events"] if e["kind"] == "file"]
+    assert t["file_moments"] == len(files) >= 2 and files[0]["status"] == "RECEIVED" and files[0]["at"] == "2026-12-17T04:30:00"
+    q = next(e for e in files if e["status"] == "QUARANTINED")
+    assert q["interface"] == "RECCASHACTIVITIES" and "TRAILER_COUNT_MISMATCH" in q["title"] and "db01.example" not in str(q["detail"]) and "hunter2" not in str(q["detail"])
+    # the file moments come before the first observation, so standing at the first file moment shows no verdict yet
+    t2 = client.get("/integration360/timeline/swp_cash_processing", params={"date": BD, "as_of": files[0]["at"]}).json()
+    assert t2["as_of"]["verdict"] is None and t2["as_of"]["events_seen"] >= 1
