@@ -42,7 +42,8 @@ def _progress_printer(tty: bool):
             else:
                 msg = f"  pulling {what}: reading the runs and tasks in the window"
             if tty:
-                line(f"\r{'|/-\\'[state['spin'] % 4]} {msg:<76}", end="")
+                spinner = "|/-\\"[state["spin"] % 4]          # no backslash inside an f-string expression: Python 3.11 refuses it
+                line("\r" + spinner + f" {msg:<76}", end="")
             elif info.get("written") is None:
                 line(msg)
         elif stage == "pulled_source":
