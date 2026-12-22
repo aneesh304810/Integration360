@@ -53,10 +53,14 @@ def test_build_resolves_columns_through_ctes_and_the_dq_macro():
     assert b["models"]["model.hub.stg_account"]["required"] == ["ACCOUNT_NUMBER", "ACCOUNT_ID", "ACCOUNT_BASE_CURRENCY"]
     assert b["models"]["model.hub.stg_account"]["tests"]["ACCOUNT_BASE_CURRENCY"][0]["kind"] == "not_null"
     assert b["unresolved"] == {"model.hub.stg_opaque": "select * in the final projection"}
-    # each output column carries its own expression; the model's filters, joins and whole SQL do not survive
+    # each output column carries its own expression; the model's logic is kept as a structure with every literal masked, and the
+    # whole SQL does not survive
     assert e[("STG1:RAW_ACCOUNTS:ACCOUNT_BASE_CURRENCY", "STG2:STG_ACCOUNT:ACCOUNT_BASE_CURRENCY")]["expression"] == "UPPER(TRIM(ACCOUNT_BASE_CURRENCY))"   # composed through the src and typed CTEs
     assert e[("STG2:STG_ACCOUNT:ACCOUNT_BASE_CURRENCY", "STG2:STG_ACCOUNT:DQ_STATUS_CD")]["expression"].startswith("CASE WHEN")
-    assert "TO_DATE" not in json.dumps(b) and "WHERE" not in json.dumps(b) and "FROM" not in json.dumps(b)
+    dump = json.dumps(b)
+    assert "20261216" not in dump and "YYYYMMDD" not in dump and "FROM CPX" not in dump and "SELECT" not in dump
+    lg = b["models"]["model.hub.stg_account"]["logic"]
+    assert lg["ctes"] == ["src", "typed"] and lg["reads"][0]["relation"] == "typed" and lg["cte_detail"][0]["filters"] == ["BUSINESS_DATE = TO_DATE(?, ?)"]
 
 
 def test_graph_with_the_days_bad_data(client, observed):

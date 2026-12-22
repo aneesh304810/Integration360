@@ -213,10 +213,11 @@ def build_from_manifest(manifest: dict, catalog: dict | None = None, dag_id: str
     for uid, n in list(sources_m.items()) + [(u, x) for u, x in nodes_m.items() if x.get("resource_type") in ("model", "seed", "snapshot")]:
         by_rel[_relation_key(n)] = uid
         cat_cols = [c.get("name") or k for k, c in ((cat_nodes.get(uid) or {}).get("columns") or {}).items()]
+        from .logic import doc_of
         models[uid] = {"uid": uid, "name": str(n.get("name") or ""), "table": _relation_key(n), "stage": _stage(n), "resource_type": n.get("resource_type"),
                        "schema": str(n.get("schema") or ""), "depends_on": list(((n.get("depends_on") or {}).get("nodes")) or []),
                        "tags": [str(t) for t in (n.get("tags") or [])], "fqn": [str(f) for f in (n.get("fqn") or [])],
-                       "columns": [str(c).upper() for c in cat_cols], "required": [], "unresolved": None, "tests": {}}
+                       "columns": [str(c).upper() for c in cat_cols], "required": [], "unresolved": None, "tests": {}, "doc": doc_of(n), "logic": None}
     # tests per model column
     for uid, n in nodes_m.items():
         if n.get("resource_type") != "test":
@@ -250,6 +251,8 @@ def build_from_manifest(manifest: dict, catalog: dict | None = None, dag_id: str
             continue
         col_edges, outputs, why, exprs = _column_edges(sql, dialect)
         m["unresolved"] = why
+        from .logic import summarise
+        m["logic"] = summarise(sql, dialect)
         for o in outputs:
             node(uid, o)
         from ..services.redactor import redact as _redact
