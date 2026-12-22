@@ -204,3 +204,14 @@ def test_registry_and_pipelines_carry_the_interfaces_the_raw_layer_has():
     assert "stg_phone_contact_details" in by["file-acct"].staging and "int_bbh_entity_star@UPD_DATE" in by["file-acct"].intermediate
     claimed = [i for p in settings().pipelines for i in p.interfaces]
     assert len(claimed) == len(set(claimed)) and set(claimed) <= set(reg)
+
+
+def test_reconcile_names_the_interfaces_that_have_not_arrived():
+    """A file pipeline's expected interface with no registry row is a NOT ARRIVED row, named, not a gap."""
+    from integration360.config import Settings
+    from integration360.engine.reconciler import reconcile
+    p = Settings.from_env().pipeline("file-pos")
+    rows = reconcile({"pipeline": p, "registry": [{"file_name": p.interfaces[0].upper(), "status": "ARCHIVED", "trailer_row_count": 4, "raw_row_count": 4}], "held": [], "marts": []})
+    absent = [r for r in rows if r["status"] == "NOT ARRIVED"]
+    assert len(absent) == len(p.interfaces) - 1 and all(r["ok"] is None for r in absent)
+    assert {r["interface"] for r in absent} == {i.upper() for i in p.interfaces[1:]}

@@ -9,6 +9,9 @@ accepted and rejected as the provider reported them."""
 from __future__ import annotations
 
 
+from .expectations import expected_interfaces
+
+
 def reconcile(ctx: dict) -> list[dict]:
     p = ctx["pipeline"]
     out = []
@@ -28,6 +31,13 @@ def reconcile(ctx: dict) -> list[dict]:
                "load_gap": (int(promised) - int(loaded)) if promised is not None and loaded is not None else None, "ok": None}
         row["ok"] = (row["load_gap"] == 0) if row["load_gap"] is not None else (r.get("status") == "ARCHIVED")
         out.append(row)
+    # the interfaces the pipeline expects that have no registry row yet: named, so "waiting" says for what
+    if p.channel == "file":
+        seen = {str(r.get("file_name") or "").upper() for r in ctx.get("registry") or []}
+        for i in expected_interfaces(p, ctx.get("configs") or []):
+            if i not in seen:
+                out.append({"interface": i, "status": "NOT ARRIVED", "promised": None, "loaded": None, "staged": None, "held": None, "passed": None,
+                            "merged": None, "landed": None, "target_total": None, "load_gap": None, "ok": None})
     for x in ctx.get("submissions") or []:
         sent, acc, rej = x.get("rows_sent"), x.get("accepted"), x.get("rejected")
         gap = (int(sent) - int(acc or 0) - int(rej or 0)) if sent is not None and (acc is not None or rej is not None) else None

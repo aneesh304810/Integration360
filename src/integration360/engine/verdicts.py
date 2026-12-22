@@ -167,10 +167,10 @@ def _reason(p, completeness, timeliness, correctness, detail, failed_tasks, bad,
     if bad:
         bits.append(f"{len(bad)} check{'s' if len(bad) != 1 else ''} failing: " + ", ".join(str(t.get("test_name")) for t in bad[:3]))
     f = detail.get("files") or {}
-    if f.get("absent") and past_due:
-        bits.append(f"{len(f['absent'])} file{'s' if len(f['absent']) != 1 else ''} not arrived: " + ", ".join(f["absent"][:3]))
-    elif f.get("absent"):
-        bits.append(f"waiting for {len(f['absent'])} file{'s' if len(f['absent']) != 1 else ''}")
+    if f.get("absent"):
+        names = ", ".join(f["absent"][:6]) + (f" and {len(f['absent']) - 6} more" if len(f["absent"]) > 6 else "")
+        bits.append(f"{len(f['absent'])} file{'s' if len(f['absent']) != 1 else ''} not arrived: {names}" if past_due
+                    else f"waiting for {len(f['absent'])} file{'s' if len(f['absent']) != 1 else ''}: {names}")
     if held_rows:
         bits.append(f"{held_rows} row{'s' if held_rows != 1 else ''} held with a reason")
     if rejected_rows:
