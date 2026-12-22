@@ -34,3 +34,20 @@ def test_the_validator_accepts_the_restatement_spec():
     from integration360.rules import validate
     from integration360.config import settings
     assert all("restatement" not in p for p in validate(settings()))
+
+
+def test_a_bitemporal_table_counts_the_versions_a_load_closed(client, sources, observed, monkeypatch):
+    from integration360.engine.corrections import detect_restatements
+    from datetime import datetime
+    s = client.app.state.settings
+    import dataclasses
+    p = dataclasses.replace(s.pipeline("swp_transactions_processing"), restatements=("int_bbh_open_trade_star@SYS_FROM/VALID_FROM/SYS_TO",))
+    # the fake answers every query on the table with the same rows: cnt serves the count, the closed-versions count and the per-date rows
+    sources.source.tables["INT_BBH_OPEN_TRADE_STAR"] = [{"cnt": 9, "earliest": datetime(2026, 12, 10), "bd": datetime(2026, 12, 10)}]
+    rows = detect_restatements(BD, p, sources.intermediate, sources.target, datetime(2026, 12, 18, 9, 0), registry=[])
+    later = next(c for c in rows if c["kind"] == "restated")
+    assert "9 earlier versions closed by SYS_TO and kept" in later["detail"] and "by SYS_FROM against VALID_FROM" in later["detail"]
+    sql, binds = next((q, b) for q, b in sources.source.calls if "TRUNC(SYS_TO) = TO_DATE(:bd" in q)
+    assert "TRUNC(VALID_FROM) < TO_DATE(:bd" in sql and binds["bd"] == BD
+    from integration360.rules import validate
+    assert all("restatement" not in x for x in validate(s))

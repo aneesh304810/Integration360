@@ -61,9 +61,11 @@ class TargetReader:
         for spec in specs or ():
             try:
                 table, _, cols = str(spec).partition("@")
-                upd, _, biz = cols.partition("/")
-                name, upd, biz = self._name(table.strip()), ident(upd.strip()), ident(biz.strip())
-            except ValueError:
+                parts = [c.strip() for c in cols.split("/")]
+                upd, biz = parts[0], parts[1] if len(parts) > 1 else ""
+                sys_to = ident(parts[2]) if len(parts) > 2 and parts[2] else None      # bi-temporal: the system-time end of a superseded version
+                name, upd, biz = self._name(table.strip()), ident(upd), ident(biz)
+            except (ValueError, IndexError):
                 out.append({"table": str(spec).upper(), "rows": None, "error": "bad identifier"})
                 continue
             where = f"TRUNC({upd}) = TO_DATE(:bd, 'YYYY-MM-DD') AND TRUNC({biz}) < TO_DATE(:bd, 'YYYY-MM-DD')"
@@ -76,7 +78,13 @@ class TargetReader:
                 continue
             e = got[0].get("earliest")
             row = {"table": table.strip().upper(), "updated_column": upd, "business_column": biz, "rows": int(got[0].get("cnt") or 0),
-                   "earliest": e.date().isoformat() if hasattr(e, "date") else (str(e)[:10] if e else None), "dates": []}
+                   "earliest": e.date().isoformat() if hasattr(e, "date") else (str(e)[:10] if e else None), "dates": [], "closed_versions": None}
+            if sys_to:
+                # a bi-temporal table keeps the superseded version with its system-time end: the versions this date's load closed are the
+                # before-images of its restatements, still readable in the hub
+                closed = self.src.query(f"SELECT COUNT(*) AS cnt FROM {name} WHERE TRUNC({sys_to}) = TO_DATE(:bd, 'YYYY-MM-DD') AND TRUNC({biz}) < TO_DATE(:bd, 'YYYY-MM-DD')", {"bd": business_date}) or []
+                row["closed_versions"] = int(closed[0].get("cnt") or 0) if closed else None
+                row["system_end_column"] = sys_to
             if row["rows"]:
                 # which earlier business dates the load rewrote, and how many rows of each: the old dates are tagged with it
                 per = self.src.query(f"SELECT TRUNC({biz}) AS bd, COUNT(*) AS cnt FROM {name} WHERE {where} GROUP BY TRUNC({biz}) ORDER BY TRUNC({biz})", binds) or []

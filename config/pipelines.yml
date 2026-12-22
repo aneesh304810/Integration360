@@ -9,8 +9,11 @@
 # per business date over the staging connection as `merged`; prefixed with I360_STAGING_SCHEMA, or OWNER.TABLE.
 # A table whose date column is not BUSINESS_DATE names it after @ (int_bbh_entity_star@UPD_DATE).
 # restatements: a business correction arrives as a new file for a new date and rewrites records of earlier dates; the
-# registry cannot see that. Name the stage 2 (or @target) tables to watch as TABLE@UPDATED_COLUMN/BUSINESS_COLUMN: rows
-# updated on the business date whose business column is earlier are counted and recorded as a "restated" correction.
+# registry cannot see that. Name the stage 2 (or @target) tables to watch as TABLE@SYSTEM_START/BUSINESS_COLUMN: rows whose
+# system time starts on the business date and whose business (valid) time is earlier are counted and recorded as a "restated"
+# correction. Stage 2 is bi-temporal, so the system-time start is the row's own transaction time and no column has to be added;
+# give the system-time end as a third column (TABLE@SYS_FROM/VALID_FROM/SYS_TO) and the versions a load closed are counted too:
+# those are the before-images of the restatement, still readable in the hub.
 # marts: the target tables (stage 3) counted per business date over the target connection, written
 # TABLE (prefixed with I360_TARGET_SCHEMA) or OWNER.TABLE; empty = no mart count for that pipeline.
 timezone: America/New_York
@@ -92,6 +95,8 @@ pipelines:
     staging: [stg_transaction_header, stg_transaction_detail]
     intermediate: [int_bbh_open_trade_star@EFFECTIVE_DATE, int_accrued_interest@EFFECTIVE_DATE]
     # the UPD files carry corrections to earlier transactions: rows updated today with an earlier effective date are restatements
+    # bi-temporal: UPD_DATE is the system-time start, EFFECTIVE_DATE the valid time; name the system-time end as the third column
+    # (for example int_bbh_open_trade_star@UPD_DATE/EFFECTIVE_DATE/SYS_END_DATE) once its name is confirmed, to count the versions closed
     restatements: [int_bbh_open_trade_star@UPD_DATE/EFFECTIVE_DATE, int_accrued_interest@UPD_DATE/EFFECTIVE_DATE]
     sla: "06:45"
   - id: file-ref

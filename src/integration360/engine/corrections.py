@@ -98,7 +98,8 @@ def detect_restatements(bd: str, pipeline, stage2, target, now: datetime | None 
                    "before_status": None, "after_status": None, "before_error_code": None, "after_error_code": None, "before_retry": None, "after_retry": None,
                    "before_rows": int(prev.get("after_rows") or 0) if prev else None, "after_rows": r["rows"], "run_key": None,
                    "detail": f"{r['table']}: this date's load changed {r['rows']:,} rows that belong to earlier business dates"
-                             + (f" (back to {r['earliest']})" if r.get("earliest") else "") + f", by {r['updated_column']} against {r['business_column']}{carried}",
+                             + (f" (back to {r['earliest']})" if r.get("earliest") else "") + f", by {r['updated_column']} against {r['business_column']}"
+                             + (f"; {r['closed_versions']:,} earlier versions closed by {r['system_end_column']} and kept" if r.get("closed_versions") is not None else "") + carried,
                    "detected_at": now}
             repo.save_correction(row)
             out.append(row)
