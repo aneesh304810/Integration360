@@ -80,7 +80,26 @@ def test_collect_reports_its_progress(client, sources, observed):
     res = collect(sources, ["2026-12-15", "2026-12-16"], datetime(2026, 12, 14), mode="initial", requested_by="test", progress=lambda st, info: seen.append((st, info)))
     assert res["status"] == "succeeded"
     stages = [st for st, _ in seen]
-    assert stages[:2] == ["start", "pulled"] and stages.count("observed") == 2 and "failed" not in stages
-    assert seen[0][1]["dates"] == 2 and "seconds" in seen[1][1]
+    assert stages[0] == "start" and "pulled" in stages and stages.index("pulled") < stages.index("observed") and stages.count("observed") == 2 and "failed" not in stages
+    assert any(st == "pulling" and i.get("source") == "airflow" for st, i in seen) and any(st == "pulled_source" for st, _ in seen)
+    assert seen[0][1]["dates"] == 2 and "seconds" in next(i for st, i in seen if st == "pulled")
     obs = [i for st, i in seen if st == "observed"]
     assert obs[0]["date"] == "2026-12-15" and obs[0]["n"] == 1 and obs[0]["of"] == 2 and obs[1]["verdicts"] >= 1 and "red" in obs[1]
+
+
+def test_collect_cli_prints_a_bar_on_a_terminal_and_lines_elsewhere(capsys):
+    from integration360.cli import _progress_printer
+    tell = _progress_printer(tty=True)
+    tell("start", {"collection_id": "col_x", "dates": 3, "since": "2026-11-20T00:00:00", "sources": ["airflow", "oracle_control"]})
+    tell("pulling", {"source": "airflow"}); tell("pulling", {"source": "airflow", "fetched": 900, "written": 400}); tell("pulled_source", {"source": "airflow", "n": 900})
+    tell("pulled", {"airflow_events": 900, "dbt_runs": 0, "seconds": 12.5})
+    tell("observed", {"date": "2026-12-16", "n": 1, "of": 3, "verdicts": 16, "red": 2, "gaps": 0, "seconds": 3.2})
+    tell("failed", {"date": "2026-12-17", "n": 2, "of": 3, "error": "observe 2026-12-17: ValueError: x", "seconds": 0.4})
+    tell("observed", {"date": "2026-12-18", "n": 3, "of": 3, "verdicts": 16, "red": 0, "gaps": 1, "seconds": 2.9})
+    out = capsys.readouterr().out
+    assert "\r" in out and "[#########" in out and "  1/3" in out and "eta" in out and "writing 400/900" in out
+    assert out.rstrip().endswith("done: 32 verdicts, 2 red, 1 dates failed, 0s in all")
+    tell = _progress_printer(tty=False)
+    tell("pulled", {"airflow_events": 9, "seconds": 1.0}); tell("observed", {"date": "2026-12-16", "n": 1, "of": 1, "verdicts": 16, "red": 2, "gaps": 0, "seconds": 3.2})
+    out = capsys.readouterr().out
+    assert "\r" not in out and "[" not in out and "  1/1  2026-12-16 verdicts=16 red=2" in out and "done: 16 verdicts" in out

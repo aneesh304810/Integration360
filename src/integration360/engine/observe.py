@@ -35,12 +35,19 @@ def business_dates(today: date | None = None, back: int = 1) -> list[str]:
     return list(reversed(out))
 
 
-def pull(src: Sources, since: datetime) -> dict:
-    """Pull mode: Airflow over its API, dbt from its artifacts. Push mode leaves nothing to do here."""
+def pull(src: Sources, since: datetime, progress=None) -> dict:
+    """Pull mode: Airflow over its API, dbt from its artifacts. Push mode leaves nothing to do here.
+    `progress(stage, info)` hears "pulling" before each source and "pulled_source" after it."""
+    tell = progress or (lambda stage, info: None)
     n_air = n_dbt = 0
     run_dates: set[str] = set()
     if src.airflow.available:
-        for ev in src.airflow.pull(since):
+        tell("pulling", {"source": "airflow"})
+        evs = src.airflow.pull(since)
+        tell("pulling", {"source": "airflow", "fetched": len(evs), "writing": True})
+        for i, ev in enumerate(evs):
+            if i and i % 200 == 0:
+                tell("pulling", {"source": "airflow", "fetched": len(evs), "written": i})
             try:
                 ingest_airflow(ev); n_air += 1
                 bd = str(ev.get("business_date") or "")
@@ -50,7 +57,9 @@ def pull(src: Sources, since: datetime) -> dict:
                     run_dates.add(bd)
             except ValueError:
                 continue
+        tell("pulled_source", {"source": "airflow", "n": n_air})
     if src.dbt.available:
+        tell("pulling", {"source": "dbt"})
         for payload in src.dbt.pull(since):
             try:
                 ingest_dbt(payload); n_dbt += 1

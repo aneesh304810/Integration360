@@ -37,7 +37,10 @@ def collect(src: Sources, dates: list[str] | None = None, since: datetime | None
     try:
         tell("start", {"collection_id": cid, "dates": len(dates), "since": since.isoformat(), "sources": [k for k, v in row["sources_json"].items() if v.get("available")]})
         t0 = _time.monotonic()
-        row["pulled_json"] = pull(src, since)
+        try:
+            row["pulled_json"] = pull(src, since, progress=tell)
+        except TypeError:                      # a pull that takes no progress (a test's stand-in)
+            row["pulled_json"] = pull(src, since)
         tell("pulled", {**{k: v for k, v in row["pulled_json"].items() if k != "run_dates"}, "seconds": round(_time.monotonic() - t0, 1)})
         # a correction: a file re-dropped for an older date, a rerun of an older DAG run. The registry's timestamps and the
         # pulled runs' business dates say which dates moved since the window start; those are observed again, however old,

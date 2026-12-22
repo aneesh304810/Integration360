@@ -7,6 +7,74 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 
+def _progress_printer(tty: bool):
+    """What the collect command prints as the collection moves: on a terminal a spinner while pulling and a bar across the
+    dates, redrawn in place; elsewhere (an Airflow task log, a Job) one plain line per step. Nothing from the hub is in it."""
+    import time
+    state = {"t0": time.monotonic(), "spin": 0, "red": 0, "verdicts": 0, "failed": 0}
+    width = 28
+
+    def line(s, end="\n"):
+        sys.stdout.write(s + end)
+        sys.stdout.flush()
+
+    def bar(n, of):
+        filled = int(width * n / max(of, 1))
+        return "[" + "#" * filled + "." * (width - filled) + "]"
+
+    def eta(n, of, since_t):
+        if n == 0:
+            return ""
+        per = (time.monotonic() - since_t) / n
+        left = per * (of - n)
+        return f"eta {int(left // 60)}m{int(left % 60):02d}s" if left >= 60 else f"eta {int(left)}s"
+
+    def tell(stage, info):
+        if stage == "start":
+            line(f"collection {info['collection_id']}: {info['dates']} business dates, runs since {info['since'][:16]}, sources: {', '.join(info['sources']) or 'none'}")
+        elif stage == "pulling":
+            state["spin"] += 1
+            what = info["source"]
+            if info.get("written") is not None:
+                msg = f"  pulling {what}: writing {info['written']}/{info['fetched']} events to the store"
+            elif info.get("fetched") is not None:
+                msg = f"  pulling {what}: {info['fetched']} events fetched, writing them to the store"
+            else:
+                msg = f"  pulling {what}: reading the runs and tasks in the window"
+            if tty:
+                line(f"\r{'|/-\\'[state['spin'] % 4]} {msg:<76}", end="")
+            elif info.get("written") is None:
+                line(msg)
+        elif stage == "pulled_source":
+            if tty:
+                line(f"\r  {info['source']}: {info['n']} events{' ' * 50}")
+            else:
+                line(f"  {info['source']}: {info['n']} events")
+        elif stage == "pulled":
+            line(f"pulled in {info.get('seconds')}s: " + ", ".join(f"{k}={v}" for k, v in info.items() if k != "seconds"))
+            state["t1"] = time.monotonic()
+            if tty:
+                line(f"{bar(0, 1)}   0/?  observing the dates ...", end="")
+            else:
+                line("observing each date (a few seconds per pipeline with the hub on a VPN) ...")
+        elif stage in ("observed", "failed"):
+            n, of = info["n"], info["of"]
+            if stage == "observed":
+                state["red"] += info["red"]; state["verdicts"] += info["verdicts"]
+            else:
+                state["failed"] += 1
+            tail = (f"{info['date']} verdicts={info['verdicts']} red={info['red']} gaps={info['gaps']} {info['seconds']}s" if stage == "observed"
+                    else f"{info['date']} FAILED {info['error'][:60]} {info['seconds']}s")
+            if tty:
+                line(f"\r{bar(n, of)} {n:3}/{of}  {tail:<70} {eta(n, of, state.get('t1', state['t0']))}", end="\n" if n == of else "")
+            else:
+                line(f"  {n:3}/{of}  {tail}")
+            if n == of:
+                line(f"done: {state['verdicts']} verdicts, {state['red']} red, {state['failed']} dates failed, {int(time.monotonic() - state['t0'])}s in all")
+
+    return tell
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="integration360", description="Integration 360: observability for the CP Integration Hub")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -20,6 +88,7 @@ def main(argv=None) -> int:
     co.add_argument("--dates", default="", help="comma-separated YYYY-MM-DD; default today and yesterday")
     co.add_argument("--since-days", type=int, default=0, help="observe this many business days back instead of --dates")
     co.add_argument("--verbose", action="store_true", help="log every reader's queries and warnings to stderr")
+    co.add_argument("--no-bar", action="store_true", help="print one line per date instead of a progress bar (the default when not on a terminal)")
     co.add_argument("--mode", default="manual", help="initial | scheduled | manual")
     sub.add_parser("sources", help="which sources are connected")
     sub.add_parser("validate", help="check pipelines.yml, schema_registry.yml, taxonomy.yml and rules.yml against each other")
@@ -174,16 +243,7 @@ def main(argv=None) -> int:
         now = datetime.now(timezone.utc)
         dates = [d.strip() for d in a.dates.split(",") if d.strip()] or business_dates(now.date(), back=max(a.since_days, 1) if a.since_days else 1)
 
-        def tell(stage, info):
-            if stage == "start":
-                print(f"collection {info['collection_id']}: {info['dates']} business dates, pulling runs since {info['since'][:16]} from {', '.join(info['sources']) or 'no source'} ...", flush=True)
-            elif stage == "pulled":
-                print(f"pulled in {info.get('seconds')}s: " + ", ".join(f"{k}={v}" for k, v in info.items() if k != "seconds"), flush=True)
-                print("observing each date (one line per date; a date takes a few seconds per pipeline with the hub on a VPN) ...", flush=True)
-            elif stage == "observed":
-                print(f"  {info['date']}  {info['n']:3}/{info['of']}  verdicts={info['verdicts']} red={info['red']} gaps={info['gaps']}  {info['seconds']}s", flush=True)
-            elif stage == "failed":
-                print(f"  {info['date']}  {info['n']:3}/{info['of']}  FAILED {info['error']}  {info['seconds']}s", flush=True)
+        tell = _progress_printer(tty=sys.stdout.isatty() and not a.no_bar)
 
         res = collect(src, dates, now - timedelta(days=(a.since_days or 2) + 1), mode=a.mode, requested_by="cli", now=now, progress=tell)
         print(f"{res['status']:9} {res['collection_id']}  dates={len(dates)}  verdicts={res.get('verdicts') or 0}  gaps={res.get('gaps') or 0}" + (f"  error={res.get('error')}" if res.get("error") else ""))
