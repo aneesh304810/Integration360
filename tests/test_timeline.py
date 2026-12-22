@@ -55,3 +55,14 @@ def test_timeline_replays_a_moment_and_diffs_it_against_now(client, sources, obs
     t3 = client.get("/integration360/timeline/swp_cash_processing", params={"date": BD, "as_of": "2026-12-18T09:30:00", "compare": first_at}).json()
     assert t3["compare"]["verdict"]["status"] == "red" and any(x["interface"] == "RECCASHACTIVITIES" for x in t3["diff"]["counts"])
     assert client.get("/integration360/timeline/swp_cash_processing", params={"date": "18-12-2026"}).status_code == 400
+
+
+def test_timelines_cover_every_pipeline_with_one_set_of_moments(client, sources, observed):
+    t = client.get("/integration360/timelines", params={"date": BD}).json()
+    assert t["business_date"] == BD and len(t["pipelines"]) == len(client.app.state.settings.pipelines)
+    seen = [p for p in t["pipelines"] if p["events"]]
+    assert any(p["dag_id"] == "swp_cash_processing" for p in seen) and all(p["now"] is not None for p in t["pipelines"])
+    assert t["moments"] == sorted(set(m for p in t["pipelines"] for m in [e["at"] for e in p["events"]]))
+    first = t["moments"][0]
+    t2 = client.get("/integration360/timelines", params={"date": BD, "as_of": first}).json()
+    assert all(p["as_of"] is not None and p["diff"] is not None for p in t2["pipelines"])

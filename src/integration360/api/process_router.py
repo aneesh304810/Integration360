@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from ..adapters import classify
 from ..store import repo
-from .deps import date_param, sources
+from .deps import conf, date_param, sources
 
 router = APIRouter()
 
@@ -19,6 +19,14 @@ def runs(dag_id: str, limit: int = Query(20, ge=1, le=200), business_date: str |
             if t.get("error_code"):
                 t["error_class"] = classify(t["error_code"], "loader").get("cls")
     return {"dag_id": dag_id, "runs": rs, "verdicts": repo.verdicts(dag_id=dag_id, days=45)}
+
+
+@router.get("/timelines")
+def timelines_(request: Request, date: str | None = None, business_date: str | None = None, as_of: str | None = None, compare: str | None = None):
+    """Time travel across every pipeline for one business date (see /timeline/{dag_id} for one)."""
+    from ..engine.timeline import timelines
+    bd = date_param(date or business_date)
+    return timelines(conf(request).pipelines, bd, as_of, compare)
 
 
 @router.get("/timeline/{dag_id}")

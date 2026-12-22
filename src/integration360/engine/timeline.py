@@ -77,6 +77,19 @@ def diff(a: dict, b: dict) -> dict:
     return out
 
 
+def timelines(pipelines, bd: str, as_of: str | None = None, compare: str | None = None) -> dict:
+    """Time travel across every pipeline for one business date: each pipeline's events, its state now and at the moment asked, and
+    what changed; plus the union of moments so one slider can stand every pipeline at the same instant."""
+    out = []
+    moments: set[str] = set()
+    for p in pipelines:
+        t = timeline(p.dag_id, bd, as_of, compare)
+        moments.update(t["moments"])
+        out.append({"pipeline_id": p.id, "dag_id": p.dag_id, "name": p.name, "channel": p.channel, "events": t["events"], "now": t["now"], "as_of": t["as_of"], "compare": t["compare"], "diff": t["diff"],
+                    "first_seen": t["first_seen"], "last_seen": t["last_seen"]})
+    return {"business_date": bd, "as_of": as_of, "compare": compare, "moments": sorted(moments), "pipelines": out}
+
+
 def timeline(dag_id: str, bd: str, as_of: str | None = None, compare: str | None = None) -> dict:
     events = events_for(dag_id, bd)
     now_state = state_at(events, None)
