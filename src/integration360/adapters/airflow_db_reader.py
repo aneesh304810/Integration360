@@ -72,13 +72,24 @@ class AirflowDbReader:
                        c.execute(text(f"SELECT dag_id, run_id, state, start_date, end_date, {date_col} AS logical_date{conf_col} FROM dag_run WHERE {upd} >= :since ORDER BY {upd}"),
                                  {"since": since_naive}).mappings().all()
                 runs = [r for r in runs if not self.dags or r["dag_id"] in self.dags]
+                # the task instances of every run in the window in a few queries, not one per run: an ingestion DAG that runs every
+                # 15 minutes has a thousand runs a month
+                from sqlalchemy import bindparam
+                tis_by_run: dict[tuple, list] = {}
+                by_dag: dict[str, list] = {}
+                for r in runs:
+                    by_dag.setdefault(r["dag_id"], []).append(r["run_id"])
+                q_ti = text("SELECT run_id, task_id, map_index, state, try_number, start_date, end_date, duration FROM task_instance "
+                            "WHERE dag_id = :d AND run_id IN :rs ORDER BY start_date").bindparams(bindparam("rs", expanding=True))
+                for d, rids in by_dag.items():
+                    for i in range(0, len(rids), 200):
+                        for ti in c.execute(q_ti, {"d": d, "rs": rids[i:i + 200]}).mappings().all():
+                            tis_by_run.setdefault((d, ti["run_id"]), []).append(ti)
                 for r in runs:
                     bd = _bd_from_conf(r.get("conf"), self.bd_key)
                     events.append({"kind": "run", "dag_id": r["dag_id"], "run_id": r["run_id"], "state": r["state"], "start_date": _iso(r["start_date"]),
                                    "end_date": _iso(r["end_date"]), "logical_date": _iso(r["logical_date"]), "business_date": bd})
-                    tis = c.execute(text("SELECT task_id, map_index, state, try_number, start_date, end_date, duration FROM task_instance WHERE dag_id = :d AND run_id = :r ORDER BY start_date"),
-                                    {"d": r["dag_id"], "r": r["run_id"]}).mappings().all()
-                    for ti in tis:
+                    for ti in tis_by_run.get((r["dag_id"], r["run_id"]), []):
                         err = None
                         if ti["state"] in ("failed", "up_for_retry") and self.rest is not None and getattr(self.rest, "available", False):
                             try:

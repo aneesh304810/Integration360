@@ -19,6 +19,7 @@ def main(argv=None) -> int:
     co = sub.add_parser("collect", help="run one collection (pull, then observe the dates) and write the ledger row; the initial load from a laptop or a Job")
     co.add_argument("--dates", default="", help="comma-separated YYYY-MM-DD; default today and yesterday")
     co.add_argument("--since-days", type=int, default=0, help="observe this many business days back instead of --dates")
+    co.add_argument("--verbose", action="store_true", help="log every reader's queries and warnings to stderr")
     co.add_argument("--mode", default="manual", help="initial | scheduled | manual")
     sub.add_parser("sources", help="which sources are connected")
     sub.add_parser("validate", help="check pipelines.yml, schema_registry.yml, taxonomy.yml and rules.yml against each other")
@@ -168,9 +169,23 @@ def main(argv=None) -> int:
         from datetime import datetime, timedelta, timezone
         from .engine.collect import collect
         from .engine.observe import business_dates
+        import logging
+        logging.basicConfig(level=logging.INFO if a.verbose else logging.WARNING, format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr)
         now = datetime.now(timezone.utc)
         dates = [d.strip() for d in a.dates.split(",") if d.strip()] or business_dates(now.date(), back=max(a.since_days, 1) if a.since_days else 1)
-        res = collect(src, dates, now - timedelta(days=(a.since_days or 2) + 1), mode=a.mode, requested_by="cli", now=now)
+
+        def tell(stage, info):
+            if stage == "start":
+                print(f"collection {info['collection_id']}: {info['dates']} business dates, pulling runs since {info['since'][:16]} from {', '.join(info['sources']) or 'no source'} ...", flush=True)
+            elif stage == "pulled":
+                print(f"pulled in {info.get('seconds')}s: " + ", ".join(f"{k}={v}" for k, v in info.items() if k != "seconds"), flush=True)
+                print("observing each date (one line per date; a date takes a few seconds per pipeline with the hub on a VPN) ...", flush=True)
+            elif stage == "observed":
+                print(f"  {info['date']}  {info['n']:3}/{info['of']}  verdicts={info['verdicts']} red={info['red']} gaps={info['gaps']}  {info['seconds']}s", flush=True)
+            elif stage == "failed":
+                print(f"  {info['date']}  {info['n']:3}/{info['of']}  FAILED {info['error']}  {info['seconds']}s", flush=True)
+
+        res = collect(src, dates, now - timedelta(days=(a.since_days or 2) + 1), mode=a.mode, requested_by="cli", now=now, progress=tell)
         print(f"{res['status']:9} {res['collection_id']}  dates={len(dates)}  verdicts={res.get('verdicts') or 0}  gaps={res.get('gaps') or 0}" + (f"  error={res.get('error')}" if res.get("error") else ""))
         return 0 if res["status"] == "succeeded" else 1
 

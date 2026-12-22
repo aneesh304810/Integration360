@@ -20,9 +20,12 @@ log = logging.getLogger("integration360.collect")
 
 
 def collect(src: Sources, dates: list[str] | None = None, since: datetime | None = None, mode: str = "manual", requested_by: str = "api",
-            s: Settings | None = None, now: datetime | None = None) -> dict:
-    """Pull, then observe each date. Never raises: the ledger row carries the failure and the console falls back to live reads."""
+            s: Settings | None = None, now: datetime | None = None, progress=None) -> dict:
+    """Pull, then observe each date. Never raises: the ledger row carries the failure and the console falls back to live reads.
+    `progress(stage, info)` is called as the work moves: the CLI prints it, a long window otherwise looks stuck."""
+    import time as _time
     s = s or settings()
+    tell = progress or (lambda stage, info: None)
     now = now or datetime.now(timezone.utc)
     dates = sorted(set(dates or business_dates(back=1)))
     since = since or (now - timedelta(days=2))
@@ -32,7 +35,10 @@ def collect(src: Sources, dates: list[str] | None = None, since: datetime | None
     repo.save_collection(row)
     step = "pull"
     try:
+        tell("start", {"collection_id": cid, "dates": len(dates), "since": since.isoformat(), "sources": [k for k, v in row["sources_json"].items() if v.get("available")]})
+        t0 = _time.monotonic()
         row["pulled_json"] = pull(src, since)
+        tell("pulled", {**{k: v for k, v in row["pulled_json"].items() if k != "run_dates"}, "seconds": round(_time.monotonic() - t0, 1)})
         # a correction: a file re-dropped for an older date, a rerun of an older DAG run. The registry's timestamps and the
         # pulled runs' business dates say which dates moved since the window start; those are observed again, however old,
         # so the verdict for that date changes with the correction. Capped so a bulk reload cannot swamp one collection.
@@ -50,13 +56,17 @@ def collect(src: Sources, dates: list[str] | None = None, since: datetime | None
         step = "observe"
         done, failed = [], []
         total_v = total_g = 0
-        for bd in dates:
+        for i, bd in enumerate(dates):
+            t1 = _time.monotonic()
             try:
                 res = observe(src, [bd], s)
                 total_v += len(res["verdicts"]); total_g += len(res["gaps"]); done.append(bd)
+                tell("observed", {"date": bd, "n": i + 1, "of": len(dates), "verdicts": len(res["verdicts"]), "gaps": len(res["gaps"]),
+                                  "red": sum(1 for v in res["verdicts"] if v.get("status") == "red"), "seconds": round(_time.monotonic() - t1, 1)})
             except Exception as e:  # noqa: BLE001
                 log.exception("observe failed for %s: %s", bd, type(e).__name__)
                 failed.append(bd); row["error"] = redact(f"observe {bd}: {type(e).__name__}: {e}", 1000)
+                tell("failed", {"date": bd, "n": i + 1, "of": len(dates), "error": row["error"], "seconds": round(_time.monotonic() - t1, 1)})
         row.update(verdicts=total_v, gaps=total_g, status="failed" if failed and not done else ("partial" if failed else "succeeded"),
                    failed_step="observe" if failed else None)
     except Exception as e:  # noqa: BLE001

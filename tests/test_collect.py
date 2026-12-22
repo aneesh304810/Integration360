@@ -70,3 +70,17 @@ def test_scheduler_cycle_goes_through_the_ledger(sources, env):
     c = sch.cycle()
     assert c["status"] in ("succeeded", "partial") and c["collection_id"].startswith("col_")
     assert repo.collections(1)[0]["mode"] == "cycle"
+
+
+def test_collect_reports_its_progress(client, sources, observed):
+    """A window of a month looks stuck without it: the collection tells the caller when the pull is done and after each date."""
+    from datetime import datetime
+    from integration360.engine.collect import collect
+    seen = []
+    res = collect(sources, ["2026-12-15", "2026-12-16"], datetime(2026, 12, 14), mode="initial", requested_by="test", progress=lambda st, info: seen.append((st, info)))
+    assert res["status"] == "succeeded"
+    stages = [st for st, _ in seen]
+    assert stages[:2] == ["start", "pulled"] and stages.count("observed") == 2 and "failed" not in stages
+    assert seen[0][1]["dates"] == 2 and "seconds" in seen[1][1]
+    obs = [i for st, i in seen if st == "observed"]
+    assert obs[0]["date"] == "2026-12-15" and obs[0]["n"] == 1 and obs[0]["of"] == 2 and obs[1]["verdicts"] >= 1 and "red" in obs[1]
