@@ -49,7 +49,7 @@ def dag(request: Request, dag_id: str, business_date: str | None = None, date: s
     structure = src.dag_structure(dag_id)
     if not structure:
         reason = ("the Airflow connectors are off: connect the metadata database (AIRFLOW_DB_URL) or the REST API (AIRFLOW_API_URL)"
-                  if not getattr(src.airflow, "available", False) else "Airflow has no serialised DAG by this id, or the connector cannot read it")
+                  if not getattr(src.airflow, "available", False) else "Airflow has no serialised DAG by this id, or the connector cannot read it" + (f"; the connector says: {src.airflow.reason}" if getattr(src.airflow, "reason", "") else ""))
         return {"dag_id": dag_id, "available": False, "reason": reason, "tasks": [], "edges": [], "levels": 0}
     bd = date_param(business_date or date) if (business_date or date) else None
     runs = repo.runs_for(dag_id, 1, bd)
