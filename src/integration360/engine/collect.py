@@ -98,7 +98,8 @@ def live(src: Sources, dag_id: str, bd: str, s: Settings | None = None, now: dat
     s = s or settings()
     now = now or datetime.now(timezone.utc)
     p = s.pipeline(dag_id)
-    out = {"mode": "live", "dag_id": dag_id, "business_date": bd, "read_at": now.isoformat(), "sources": {}, "run": None, "tasks": [], "registry": [], "held": [], "intermediate": [], "marts": [], "date_control": None}
+    dag_id = p.dag_id if p else dag_id          # a pipeline id resolves to the DAG it runs on
+    out = {"mode": "live", "dag_id": dag_id, "pipeline_id": p.id if p else None, "business_date": bd, "read_at": now.isoformat(), "sources": {}, "run": None, "tasks": [], "registry": [], "held": [], "intermediate": [], "marts": [], "date_control": None}
     y, m, d = (int(x) for x in bd.split("-"))
     since = datetime(y, m, d, tzinfo=timezone.utc) - timedelta(days=1)
     try:

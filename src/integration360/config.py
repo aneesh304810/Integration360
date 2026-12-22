@@ -66,6 +66,7 @@ class Pipeline:
     staging: tuple[str, ...] = ()     # dbt staging models carrying DQ_STATUS_CD (the staging connection)
     intermediate: tuple[str, ...] = ()  # stage 2 INT_* tables (incremental merge, BUSINESS_DATE, no DQ columns) counted per date over the staging connection
     restatements: tuple[str, ...] = ()  # TABLE@UPDATED_COLUMN/BUSINESS_COLUMN[@stage2|@target]: rows this date's load changed that belong to an earlier business date
+    transformation_dag_id: str = ""   # the dbt DAG when it is not the ingestion DAG (one ingestion DAG for every file pipeline, one transformation DAG)
     marts: tuple[str, ...] = ()       # target tables counted per business date (the target connection), e.g. OWNER.TABLE
     topic: str = ""                   # event channel
     route: str = ""                   # api channel
@@ -215,7 +216,12 @@ class Settings:
             return ZoneInfo("UTC")
 
     def pipeline(self, dag_id: str) -> Pipeline | None:
-        return next((p for p in self.pipelines if p.dag_id == dag_id or p.id == dag_id), None)
+        """By pipeline id first (exact), then by DAG id; several file pipelines may share one ingestion DAG, so a DAG id resolves to the first of them."""
+        return next((p for p in self.pipelines if p.id == dag_id), None) or next((p for p in self.pipelines if p.dag_id == dag_id or (p.transformation_dag_id and p.transformation_dag_id == dag_id)), None)
+
+    @property
+    def dag_ids(self) -> list[str]:
+        return sorted({d for p in self.pipelines for d in (p.dag_id, p.transformation_dag_id) if d})
 
     def sla_deadline(self, p: Pipeline, business_date: str) -> datetime | None:
         """The local-time deadline for a pipeline on a business date, as a naive UTC datetime, or None."""
@@ -258,6 +264,7 @@ def load_pipelines(path: str, accounting_domains: set | None = None) -> list[Pip
             interfaces=tuple(str(x) for x in (row.get("interfaces") or [])), staging=tuple(str(x) for x in (row.get("staging") or [])),
             intermediate=tuple(str(x) for x in (row.get("intermediate") or [])), marts=tuple(str(x) for x in (row.get("marts") or [])),
             restatements=tuple(str(x) for x in (row.get("restatements") or [])),
+            transformation_dag_id=str(row.get("transformation_dag_id") or ""),
             topic=str(row.get("topic") or ""), route=str(row.get("route") or ""), loader=str(row.get("loader") or ""), sla=str(row.get("sla") or ""),
             accounting=str(row.get("domain") or "Non-accounting").lower() in (accounting_domains or {"accounting"}),
         ))

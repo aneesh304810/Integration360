@@ -126,13 +126,13 @@ def recon(request: Request, date: str | None = None, dag_id: str | None = None):
     held = []
     if src.hub.available:
         for p in s.pipelines:
-            if dag_id and p.dag_id != dag_id:
+            if dag_id and p.dag_id != dag_id and p.id != dag_id:
                 continue
             for m in p.staging:
                 held.append(src.hub.held(m, bd))
     out = []
     for p in s.pipelines:
-        if dag_id and p.dag_id != dag_id:
+        if dag_id and p.dag_id != dag_id and p.id != dag_id:
             continue
         inter = src.intermediate.counts(p.intermediate, bd) if p.intermediate and src.intermediate.available else None
         marts = src.target.counts(p.marts, bd) if p.marts and src.target.available else None

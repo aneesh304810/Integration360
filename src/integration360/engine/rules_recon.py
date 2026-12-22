@@ -17,7 +17,7 @@ def rules_for(s, src, bd: str, dag_id: str | None = None) -> dict:
     runs, tasks, tests = repo.recent(3)
     registry = src.control.registry(bd) if src.control.available else []
     held_all = []
-    pipes = [p for p in s.pipelines if (not dag_id or p.dag_id == dag_id) and p.channel == "file" and (p.staging or p.intermediate or p.marts)]
+    pipes = [p for p in s.pipelines if (not dag_id or p.dag_id == dag_id or p.id == dag_id) and p.channel == "file" and (p.staging or p.intermediate or p.marts)]
     if src.hub.available:
         for p in pipes:
             for m in p.staging:

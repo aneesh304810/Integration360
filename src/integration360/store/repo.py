@@ -277,7 +277,8 @@ def collections(limit: int = 20) -> list[dict]:
 
 
 def save_verdict(v: dict) -> None:
-    row = {**v, "verdict_key": f"{v['dag_id']}:{v['business_date']}"[:260], "computed_at": db.now()}
+    # keyed by pipeline when the verdict names one: several pipelines may share one ingestion DAG
+    row = {**v, "verdict_key": f"{v.get('pipeline_id') or v['dag_id']}:{v['business_date']}"[:260], "computed_at": db.now()}
     if isinstance(row.get("detail_json"), (dict, list)):
         row["detail_json"] = json.dumps(row["detail_json"], default=str)
     upsert(int360_verdict_snapshot, "verdict_key", row)

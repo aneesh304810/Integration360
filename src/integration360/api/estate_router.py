@@ -3,6 +3,8 @@ business date, the per-dag summaries and history the console reads, the
 rollups for the month grid, and search by identifier."""
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Query, Request
 
 from ..engine.rollups import CHANNELS
@@ -47,20 +49,35 @@ def _cell(values: list, q: str) -> dict:
 
 
 @router.get("/pipelines")
-def pipelines(days: int = Query(14, ge=1, le=120)):
+def pipelines(request: Request, days: int = Query(14, ge=1, le=120)):
     runs, tasks, tests = repo.recent(days)
-    return {"dags": summarise(runs, tasks, tests), "runs": len(runs), "days": days}
+    dags = summarise(runs, tasks, tests)
+    # per pipeline: the shared dag's summary with the pipeline's own latest verdict on top, and the dag ids the UI needs
+    s = conf(request)
+    latest_v = {}
+    for v in sorted(repo.verdicts(days=days), key=lambda x: (x["business_date"], x.get("computed_at") or datetime.min)):
+        latest_v[v.get("pipeline_id") or v["dag_id"]] = v
+    pipes = {}
+    for p in s.pipelines:
+        d = dags.get(p.dag_id) or {}
+        v = latest_v.get(p.id)
+        pipes[p.id] = {**d, "dag_id": p.dag_id, "transformation_dag_id": p.transformation_dag_id or None, "pipeline_id": p.id,
+                       "status": (v["status"] if v else d.get("status")), "verdict": ({k: v.get(k) for k in ("business_date", "status", "completeness", "timeliness", "correctness", "closed", "reason")} if v else None)}
+    return {"dags": dags, "pipelines": pipes, "runs": len(runs), "days": days}
 
 
 @router.get("/history")
-def history_(days: int = Query(31, ge=1, le=400)):
+def history_(request: Request, days: int = Query(31, ge=1, le=400)):
     runs, tasks, tests = repo.recent(days)
-    dags = history(runs, tasks, tests, repo.notes(days=days), repo.verdicts(days=days))
+    s = conf(request)
+    dags = history(runs, tasks, tests, repo.notes(days=days), repo.verdicts(days=days), pipelines=s.pipelines)
     # tag the dates that were corrected: how many corrections, which kinds, which files
     by: dict = {}
     for c in repo.corrections(days=days + 400):
         by.setdefault((c["dag_id"], c["business_date"]), []).append(c)
-    for dag, rows in dags.items():
+    dag_of = {p.id: p.dag_id for p in s.pipelines}
+    for key, rows in dags.items():
+        dag = dag_of.get(key, key)
         for r in rows:
             cs = by.get((dag, r["business_date"])) or []
             r["corrections"] = len(cs)
