@@ -33,8 +33,8 @@ class DbtResultsReader:
             if since and mtime <= since.replace(tzinfo=None):
                 continue
             target = Path(rr).parent
-            dag = target.parent.name if target.name == "target" and target.parent != Path(self.dir) else self.default_dag
-            payload = {"dag_id": dag, "run_results": _load(rr), "manifest": _slim(_load(target / "manifest.json")), "sources": _load(target / "sources.json"), "artifact_mtime": mtime.isoformat()}
+            dag, stage = self._dag_and_stage(target)
+            payload = {"dag_id": dag, "stage": stage, "run_results": _load(rr), "manifest": _slim(_load(target / "manifest.json")), "sources": _load(target / "sources.json"), "artifact_mtime": mtime.isoformat()}
             if not payload["run_results"]:
                 continue
             vars_ = ((payload["run_results"].get("args") or {}).get("vars") or {})
@@ -48,6 +48,20 @@ class DbtResultsReader:
         return out
 
 
+    def _dag_and_stage(self, target: Path) -> tuple[str, str | None]:
+        """The dag id is the first folder under the artifacts root; a stage is a folder between it and target/. The transformation
+        DAG runs each stage (build_stg, build_int, build_imds) with its own target/ and logs/, so the layout is
+        <dir>/<dag_id>/<stage>/target/run_results.json as well as the flat <dir>/<dag_id>/target/run_results.json."""
+        try:
+            parts = target.resolve().relative_to(Path(self.dir).resolve()).parts
+        except ValueError:
+            parts = ()
+        if target.name != "target" or len(parts) < 2:
+            return self.default_dag, None
+        dag = parts[0]
+        stage = parts[-2] if len(parts) >= 3 else None
+        return dag, stage
+
     def manifests(self) -> list[dict]:
         """Every manifest.json under the artifacts directory with its catalog.json, for the lineage builder. Full, not slim: the builder parses and drops the SQL."""
         if not self.available:
@@ -55,7 +69,7 @@ class DbtResultsReader:
         out = []
         for mp in sorted(glob.glob(os.path.join(self.dir, "**", "manifest.json"), recursive=True)):
             target = Path(mp).parent
-            dag = target.parent.name if target.name == "target" and target.parent != Path(self.dir) else self.default_dag
+            dag, _stage = self._dag_and_stage(target)
             man = _load(mp)
             if not man or not (man.get("nodes") or man.get("sources")):
                 continue
