@@ -26,7 +26,7 @@ def test_a_corrected_file_is_tagged_on_the_date_with_before_and_after(client, so
     assert cs[0]["before_retry"] == 0 and cs[0]["after_retry"] == 1 and cs[0]["after_rows"] == 15204
     assert cs[0]["detail"] == "RECCASHACTIVITIES: was QUARANTINED (TRAILER_COUNT_MISMATCH), now ARCHIVED, retry 0 to 1"
     # the API lists it, and the history row for the date is tagged
-    api = client.get("/integration360/corrections", params={"days": 5, "dag_id": "swp_cash_processing"}).json()["corrections"]
+    api = client.get("/integration360/corrections", params={"days": 400, "dag_id": "swp_cash_processing"}).json()["corrections"]   # detected_at is the replayed clock, not today
     assert len(api) == 1 and api[0]["file_name"] == "RECCASHACTIVITIES"
     h = client.get("/integration360/history", params={"days": 31}).json()["dags"]["swp_cash_processing"]
     row = next(r for r in h if r["business_date"] == BD)

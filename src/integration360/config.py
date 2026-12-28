@@ -88,6 +88,7 @@ class Pipeline:
     route: str = ""                   # api channel
     loader: str = ""                  # outbound channel: the loader type in the submission registry
     sla: str = ""                     # "HH:MM" local time the pipeline should have closed by
+    live: bool = True                 # false while the channel is in development: no verdict is judged, CP 360 shows its demo
 
     accounting: bool = False          # set from rules.accounting_domains when the pipelines are loaded
 
@@ -245,8 +246,14 @@ class Settings:
             return None
         hh, mm = (int(x) for x in p.sla.split(":")[:2])
         bd = date.fromisoformat(business_date)
-        # pipelines that run overnight close on the next calendar day
-        day = bd + timedelta(days=1) if p.channel in ("file", "outbound") else bd
+        # pipelines that run overnight close on the next business day: a Friday's files are due Monday morning, not Saturday
+        day = bd
+        if p.channel in ("file", "outbound"):
+            day = bd + timedelta(days=1)
+            for _ in range(10):
+                if day.weekday() not in self.weekend and day.isoformat() not in self.holidays:
+                    break
+                day += timedelta(days=1)
         local = datetime.combine(day, time(hh, mm), tzinfo=self.tz)
         return local.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
 
@@ -278,6 +285,7 @@ def load_pipelines(path: str, accounting_domains: set | None = None) -> list[Pip
             restatements=tuple(str(x) for x in (row.get("restatements") or [])),
             transformation_dag_id=str(row.get("transformation_dag_id") or ""),
             topic=str(row.get("topic") or ""), route=str(row.get("route") or ""), loader=str(row.get("loader") or ""), sla=str(row.get("sla") or ""),
+            live=bool(row.get("live", True)),
             accounting=str(row.get("domain") or "Non-accounting").lower() in (accounting_domains or {"accounting"}),
         ))
     return out

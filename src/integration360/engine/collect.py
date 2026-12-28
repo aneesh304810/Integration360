@@ -46,16 +46,27 @@ def collect(src: Sources, dates: list[str] | None = None, since: datetime | None
         # pulled runs' business dates say which dates moved since the window start; those are observed again, however old,
         # so the verdict for that date changes with the correction. Capped so a bulk reload cannot swamp one collection.
         touched: set[str] = set(row["pulled_json"].get("run_dates") or [])
+        still_open: set[str] = set()
+        if mode != "initial":
+            # a date still open at its last verdict is judged again: waiting turns into not arrived once the cutoff passes
+            try:
+                still_open = set(repo.open_dates(14, now.date().isoformat()))
+            except Exception as e:  # noqa: BLE001
+                log.warning("open dates not read: %s", type(e).__name__)
         if src.control.available and mode != "initial":
             try:
                 touched |= set(src.control.touched_dates(since))
             except Exception as e:  # noqa: BLE001
                 log.warning("touched dates not read: %s", type(e).__name__)
         added = sorted(d for d in touched if d not in dates and d <= now.date().isoformat())[-20:]
-        if added:
-            dates = sorted(set(dates) | set(added))
+        rejudged = sorted(d for d in still_open if d not in dates and d not in added and d <= now.date().isoformat())[-20:]
+        if added or rejudged:
+            dates = sorted(set(dates) | set(added) | set(rejudged))
             row["dates_json"] = dates
-            row["pulled_json"]["reobserved"] = added
+            if added:
+                row["pulled_json"]["reobserved"] = added     # a correction touched these dates
+            if rejudged:
+                row["pulled_json"]["rejudged"] = rejudged    # still open at the last verdict: judged again against the clock
         step = "observe"
         done, failed = [], []
         total_v = total_g = 0

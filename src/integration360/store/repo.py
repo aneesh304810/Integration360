@@ -276,6 +276,20 @@ def collections(limit: int = 20) -> list[dict]:
     return rows
 
 
+def open_dates(days: int = 14, today: str | None = None) -> list[str]:
+    """Business dates in the window whose latest verdict is still open: amber, or closed == 'open'. A collection observes
+    them again, so a date that was waiting for files turns 'not arrived' once its cutoff passes, with no registry change."""
+    since = (datetime.utcnow() - timedelta(days=days)).date().isoformat()
+    today = today or datetime.utcnow().date().isoformat()
+    out: set[str] = set()
+    with db.engine().connect() as c:
+        q = select(int360_verdict_snapshot.c.business_date, int360_verdict_snapshot.c.status, int360_verdict_snapshot.c.closed).where(int360_verdict_snapshot.c.business_date >= since)
+        for bd, status, closed in c.execute(q):
+            if bd <= today and (status == "amber" or (closed == "open" and status != "none")):
+                out.add(bd)
+    return sorted(out)
+
+
 def save_verdict(v: dict) -> None:
     # keyed by pipeline when the verdict names one: several pipelines may share one ingestion DAG
     row = {**v, "verdict_key": f"{v.get('pipeline_id') or v['dag_id']}:{v['business_date']}"[:260], "computed_at": db.now()}

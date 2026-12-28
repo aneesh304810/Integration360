@@ -108,3 +108,47 @@ def test_listener_and_gate(observed, sources, env):
     assert txn["detail"]["listener"]["stalled"] == ["p1"] and "listener stalled" in txn["reason"]
     kinds = {(g["kind"], g.get("what")) for g in observed["gaps"]}
     assert ("listener_stalled", "sdc.transactions:1") in kinds and ("system_event_missing", "EDB") in kinds
+
+
+def test_a_channel_in_development_is_judged_none_not_pending(env):
+    """Five pipelines are not live: the grid shows no run for them, never amber, and the attention list stays quiet."""
+    from datetime import datetime
+    from integration360.config import Pipeline
+    from integration360.engine.verdicts import compute
+    p = Pipeline(id="api-status", dag_id="loader_status_callback", name="Loader status callback", channel="api", route="/x", sla="23:00", live=False)
+    v = compute(env, {"pipeline": p, "business_date": "2026-12-23", "calls": [], "run": None}, now=datetime(2026, 12, 28, 12))
+    assert v["status"] == "none" and v["closed"] == "n/a" and v["completeness"] == "unknown" and "not live" in v["reason"]
+    assert v["detail"]["not_live"] is True
+    live = Pipeline(id="api-status", dag_id="loader_status_callback", name="Loader status callback", channel="api", route="/x", sla="23:00")
+    assert compute(env, {"pipeline": live, "business_date": "2026-12-23", "calls": [], "run": None}, now=datetime(2026, 12, 23, 12))["status"] == "amber"   # live and before its cutoff: pending
+
+
+def test_the_shipped_pipelines_file_marks_the_development_channels_not_live():
+    from integration360.config import load_pipelines
+    ps = {p.id: p for p in load_pipelines("config/pipelines.yml")}
+    assert all(ps[i].live is False for i in ("evt-txn", "evt-acct", "api-status", "out-fee", "out-model"))
+    assert all(p.live for p in ps.values() if p.channel == "file")
+
+
+def test_a_waiting_date_turns_not_arrived_once_its_cutoff_passes(env):
+    """The same registry, judged on the night and five days on: 'waiting for' becomes 'not arrived' and amber becomes red."""
+    from datetime import datetime
+    from integration360.config import Pipeline
+    from integration360.engine.verdicts import compute
+    p = Pipeline(id="file-pos", dag_id="swp_positions_processing", name="Positions", channel="file", interfaces=("EOD_POSITIONS", "TAXLOTS"), sla="07:00")
+    configs = [{"file_name": "EOD_POSITIONS", "is_active": 1}, {"file_name": "TAXLOTS", "is_active": 1}]
+    reg = [{"file_name": "TAXLOTS", "status": "ARCHIVED", "business_date": "2026-12-23"}]
+    night = compute(env, {"pipeline": p, "business_date": "2026-12-23", "registry": reg}, configs, now=datetime(2026, 12, 24, 2))
+    later = compute(env, {"pipeline": p, "business_date": "2026-12-23", "registry": reg}, configs, now=datetime(2026, 12, 28, 12))
+    assert night["status"] == "amber" and "waiting for 1 file: EOD_POSITIONS" in night["reason"]
+    assert later["status"] in ("amber", "red") and "1 file not arrived: EOD_POSITIONS" in later["reason"] and later["timeliness"] == "late"
+
+
+def test_the_overnight_cutoff_falls_on_the_next_business_day(env):
+    """A Friday's files are due Monday morning, not Saturday; a holiday is skipped too."""
+    from integration360.config import Pipeline
+    p = Pipeline(id="f", dag_id="f", name="f", channel="file", sla="07:00")
+    assert env.sla_deadline(p, "2026-12-23").isoformat() == "2026-12-24T07:00:00"   # Wednesday -> Thursday (the test zone is UTC)
+    assert env.sla_deadline(p, "2026-12-25").isoformat() == "2026-12-28T07:00:00"   # Friday -> Monday
+    e = Pipeline(id="e", dag_id="e", name="e", channel="event", sla="18:30")
+    assert env.sla_deadline(e, "2026-12-25").isoformat() == "2026-12-25T18:30:00"   # an event pipeline closes the same day

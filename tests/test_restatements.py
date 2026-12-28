@@ -23,7 +23,7 @@ def test_restated_rows_tag_the_later_date_and_the_earlier_dates(client, sources,
     assert "TRUNC(UPD_DATE) = TO_DATE(:bd" in sql and "TRUNC(EFFECTIVE_DATE) < TO_DATE(:bd" in sql and binds["bd"] == BD
     # observing again with the same counts adds nothing; the old date keeps its tag in the API and the history
     assert [c for c in observe(sources, [BD], client.app.state.settings, now=datetime(2026, 12, 18, 9, 5))["corrections"] if c["kind"].startswith("restated")] == []
-    old = client.get("/integration360/corrections", params={"days": 5, "dag_id": "swp_transactions_processing", "date": "2026-12-12"}).json()["corrections"]
+    old = client.get("/integration360/corrections", params={"days": 400, "dag_id": "swp_transactions_processing", "date": "2026-12-12"}).json()["corrections"]
     assert len(old) == 1 and old[0]["kind"] == "restated_by" and old[0]["after_rows"] == 25
     h = client.get("/integration360/history", params={"days": 31}).json()["dags"].get("swp_transactions_processing") or []
     row = next((r for r in h if r["business_date"] == "2026-12-12"), None)

@@ -24,6 +24,12 @@ def compute(s: Settings, ctx: dict, configs: list[dict] | None = None, now: date
     p: Pipeline = ctx["pipeline"]
     bd = ctx["business_date"]
     now = now or datetime.utcnow()
+    if not p.live:
+        # the channel is still in development: nothing is judged, so the grid shows no run and the attention list stays quiet
+        detail = {"not_live": True, "deadline": None, "finished_at": None, "checks": {"failing": [], "warnings": [], "held": []}, "failed_tasks": [], "registry": []}
+        return {"dag_id": p.dag_id, "pipeline_id": p.id, "business_date": bd, "channel": p.channel, "domain": p.domain, "completeness": "unknown",
+                "timeliness": "unknown", "correctness": "unknown", "status": "none", "closed": "n/a", "failed_task": None, "error_code": None,
+                "held_rows": 0, "failing_checks": 0, "warnings": 0, "reason": "channel not live yet: in development", "detail_json": detail, "detail": detail}
     due = deadline(s, p, bd)
     past_due = bool(due and now > due)
     run, dbt = ctx.get("run"), ctx.get("dbt_run")

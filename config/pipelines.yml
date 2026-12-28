@@ -135,6 +135,7 @@ pipelines:
     staging: []
     sla: "06:00"
   - id: evt-txn
+    live: false
     dag_id: swp_transactions_events
     name: Intraday transactions
     channel: event
@@ -143,6 +144,7 @@ pipelines:
     staging: [stg_transaction_header, stg_transaction_detail]
     sla: "18:30"
   - id: evt-acct
+    live: false
     dag_id: swp_account_events
     name: Account changes
     channel: event
@@ -151,6 +153,7 @@ pipelines:
     staging: [stg_account]
     sla: "18:30"
   - id: api-status
+    live: false
     dag_id: loader_status_callback
     name: Loader status callback
     channel: api
@@ -158,6 +161,7 @@ pipelines:
     route: /integration/v1/submissions/{id}/status
     sla: "23:00"
   - id: out-fee
+    live: false
     dag_id: swp_fee_loader_outbound
     name: Fee file to billing
     channel: outbound
@@ -165,6 +169,7 @@ pipelines:
     loader: FEE_LOADER
     sla: "09:00"
   - id: out-model
+    live: false
     dag_id: swp_modelalloc_loader_outbound
     name: Model allocation instructions
     channel: outbound

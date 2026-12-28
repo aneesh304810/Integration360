@@ -126,3 +126,16 @@ def test_config_files_resolve_to_the_host_copy_then_the_vendored_one(tmp_path, m
     assert cfg.config_path("config/pipelines.yml") == host / "pipelines.yml"
     assert [x.id for x in cfg.load_pipelines("config/pipelines.yml")] == ["only"]
     assert cfg.config_path(str(tmp_path / "x.yml")) == tmp_path / "x.yml"
+
+
+def test_open_dates_are_judged_again_by_the_next_collection(env):
+    """A date whose last verdict was amber (waiting for files) is observed again, so it can turn 'not arrived' with no registry change."""
+    from integration360.store import repo
+    repo.save_verdict({"dag_id": "d", "pipeline_id": "file-pos", "business_date": "2026-12-23", "channel": "file", "domain": "Accounting", "completeness": "partial",
+                       "timeliness": "pending", "correctness": "clean", "status": "amber", "closed": "open", "reason": "waiting for 5 files", "detail_json": {}})
+    repo.save_verdict({"dag_id": "d", "pipeline_id": "file-pos", "business_date": "2026-12-22", "channel": "file", "domain": "Accounting", "completeness": "complete",
+                       "timeliness": "on_time", "correctness": "clean", "status": "green", "closed": "closed", "reason": "", "detail_json": {}})
+    repo.save_verdict({"dag_id": "d", "pipeline_id": "api-status", "business_date": "2026-12-23", "channel": "api", "domain": "Non-accounting", "completeness": "unknown",
+                       "timeliness": "unknown", "correctness": "unknown", "status": "none", "closed": "n/a", "reason": "channel not live yet", "detail_json": {}})
+    assert repo.open_dates(14, "2026-12-28") == ["2026-12-23"]
+    assert repo.open_dates(14, "2026-12-22") == []     # a date after 'today' is not re-judged
