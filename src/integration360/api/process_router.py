@@ -37,7 +37,9 @@ def timeline_(request: Request, dag_id: str, date: str | None = None, business_d
     from ..engine.timeline import timeline
     bd = date_param(date or business_date)
     s = conf(request)
-    return timeline(dag_id, bd, as_of, compare, src=sources(request), pipeline=s.pipeline(dag_id))
+    p = s.pipeline(dag_id)
+    # a pipeline id resolves to its pipeline, whose DAG may be shared: the history is read for that DAG, that pipeline
+    return timeline(p.dag_id if p is not None and p.id == dag_id else dag_id, bd, as_of, compare, src=sources(request), pipeline=p)
 
 
 @router.get("/dag/{dag_id}")

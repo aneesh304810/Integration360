@@ -45,14 +45,18 @@ def file_events(src, pipeline, bd: str) -> list[dict]:
 
 def events_for(dag_id: str, bd: str, src=None, pipeline=None) -> list[dict]:
     out: list[dict] = file_events(src, pipeline, bd)
-    for v in repo.verdict_history(dag_id, bd):
+    pid = pipeline.id if pipeline is not None else None
+    ifaces = tuple(pipeline.interfaces) if pipeline is not None and pipeline.interfaces else None
+    for v in repo.verdict_history(dag_id, bd, pid):
         out.append({"at": v["computed_at"], "kind": "verdict", "status": v["status"], "title": f"verdict {v['status']}: {v.get('reason') or ''}".strip(),
                     "detail": {k: v.get(k) for k in ("completeness", "timeliness", "correctness", "closed", "failed_task", "error_code", "held_rows", "failing_checks", "reason")}})
-    for r in repo.recon_history(dag_id, bd):
+    for r in repo.recon_history(dag_id, bd, pid, ifaces):
         out.append({"at": r["observed_at"], "kind": "counts", "interface": r["interface"], "status": r.get("status"),
                     "title": f"{r['interface']}: {r.get('status') or ''} promised {r.get('promised')} loaded {r.get('loaded')} passed {r.get('passed')} merged {r.get('merged')} landed {r.get('landed')}",
                     "detail": {k: r.get(k) for k in ("status", "promised", "loaded", "staged", "held", "passed", "merged", "landed", "ok")}})
     for c in repo.corrections(days=4000, dag_id=dag_id, business_date=bd):
+        if ifaces and c.get("file_name") and str(c["file_name"]).upper() not in {i.upper() for i in ifaces}:
+            continue    # a shared DAG's correction to another pipeline's file
         out.append({"at": c["detected_at"], "kind": "correction", "subkind": c["kind"], "file_name": c.get("file_name"), "title": c.get("detail") or c["kind"],
                     "detail": {k: c.get(k) for k in ("kind", "file_name", "before_status", "after_status", "before_error_code", "after_error_code", "before_retry", "after_retry", "before_rows", "after_rows", "run_key")}})
     for run in repo.runs_for(dag_id, 50, bd):

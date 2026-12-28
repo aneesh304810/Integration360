@@ -148,10 +148,14 @@ def observe(src: Sources, dates: list[str], s: Settings | None = None, now: date
         for r in rollup(verdicts, bd):
             repo.save_rollup(r)
         from .reconciler import reconcile
-        all_recon[bd] = {ctx["pipeline"].dag_id: reconcile(ctx) for ctx in contexts}
-        for dag, rows in all_recon[bd].items():
+        all_recon[bd] = {}
+        for ctx in contexts:
+            rows = reconcile(ctx)
+            p_ = ctx["pipeline"]
+            all_recon[bd][p_.id] = rows
+            all_recon[bd].setdefault(p_.dag_id, rows)      # by dag id too, for callers that know only the DAG (first pipeline wins on a shared DAG)
             if rows:
-                repo.record_recon_history(dag, bd, rows, now)
+                repo.record_recon_history(p_.dag_id, bd, rows, now, pipeline_id=p_.id)
         landing = src.landing.files() if src.landing.available else []
         all_gaps += detect(s, bd, contexts, configs, stale if bd == dates[-1] else [], now, landing=landing, registry=registry)
         all_verdicts += verdicts

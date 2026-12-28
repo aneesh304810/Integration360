@@ -187,23 +187,44 @@ VERDICT_FIELDS = ("status", "completeness", "timeliness", "correctness", "closed
 RECON_FIELDS = ("status", "promised", "loaded", "staged", "held", "passed", "merged", "landed", "ok")
 
 
+def _history_where(table, dag_id: str, business_date: str, pipeline_id: str | None):
+    """Rows of one pipeline's history. Pipelines sharing one ingestion DAG are told apart by pipeline_id; rows written before
+    that column existed carry none and belong to the DAG alone, so they count only when the DAG is not shared."""
+    w = and_(table.c.dag_id == dag_id, table.c.business_date == business_date)
+    if pipeline_id:
+        w = and_(w, or_(table.c.pipeline_id == pipeline_id, table.c.pipeline_id.is_(None)))
+    return w
+
+
 def record_verdict_history(v: dict, at: datetime) -> bool:
-    """Append the verdict when it differs from the last one recorded for the dag and date. Returns whether it was appended."""
+    """Append the verdict when it differs from the last one recorded for the pipeline and date. Returns whether it was appended."""
+    pid = v.get("pipeline_id") or None
     with db.engine().connect() as c:
-        last = _rows(c.execute(select(i360_verdict_history).where(and_(i360_verdict_history.c.dag_id == v["dag_id"], i360_verdict_history.c.business_date == v["business_date"]))
+        last = _rows(c.execute(select(i360_verdict_history).where(_history_where(i360_verdict_history, v["dag_id"], v["business_date"], pid))
                                .order_by(i360_verdict_history.c.computed_at.desc()).limit(1)))
-    if last and all((last[0].get(k) or None) == (v.get(k) or None) for k in VERDICT_FIELDS):
-        return False
+    if last and (last[0].get("pipeline_id") or None) in (pid, None) and all((last[0].get(k) or None) == (v.get(k) or None) for k in VERDICT_FIELDS):
+        if pid and last[0].get("pipeline_id") is None and _dag_is_shared(v["dag_id"], v["business_date"]):
+            pass    # an untagged row on a shared DAG is some pipeline's: write this pipeline's own line
+        else:
+            return False
     row = {k: v.get(k) for k in VERDICT_FIELDS}
-    row.update(history_key=f"{v['dag_id']}:{v['business_date']}:{at.strftime('%Y%m%d%H%M%S%f')}"[:300], dag_id=v["dag_id"], business_date=v["business_date"], computed_at=at)
+    row.update(history_key=f"{pid or v['dag_id']}:{v['business_date']}:{at.strftime('%Y%m%d%H%M%S%f')}"[:300], dag_id=v["dag_id"], pipeline_id=pid,
+               business_date=v["business_date"], computed_at=at)
     upsert(i360_verdict_history, "history_key", row)
     return True
 
 
-def record_recon_history(dag_id: str, business_date: str, rows: list[dict], at: datetime) -> int:
+def _dag_is_shared(dag_id: str, business_date: str) -> bool:
+    """Whether more than one pipeline was judged on this DAG for the date (the verdict snapshot keeps one row per pipeline)."""
+    with db.engine().connect() as c:
+        q = select(int360_verdict_snapshot.c.pipeline_id).where(and_(int360_verdict_snapshot.c.dag_id == dag_id, int360_verdict_snapshot.c.business_date == business_date))
+        return len({r[0] for r in c.execute(q)}) > 1
+
+
+def record_recon_history(dag_id: str, business_date: str, rows: list[dict], at: datetime, pipeline_id: str | None = None) -> int:
     """Append each interface's counts when they differ from the last recorded. Returns how many were appended."""
     with db.engine().connect() as c:
-        prev = _rows(c.execute(select(i360_recon_history).where(and_(i360_recon_history.c.dag_id == dag_id, i360_recon_history.c.business_date == business_date))
+        prev = _rows(c.execute(select(i360_recon_history).where(_history_where(i360_recon_history, dag_id, business_date, pipeline_id))
                                .order_by(i360_recon_history.c.observed_at)))
     last = {}
     for r in prev:
@@ -215,20 +236,34 @@ def record_recon_history(dag_id: str, business_date: str, rows: list[dict], at: 
         p = last.get(iface)
         if p and all((p.get(k) if p.get(k) is not None else None) == (cur.get(k) if cur.get(k) is not None else None) for k in RECON_FIELDS):
             continue
-        upsert(i360_recon_history, "history_key", {**cur, "history_key": f"{dag_id}:{business_date}:{iface}:{at.strftime('%Y%m%d%H%M%S%f')}"[:300], "dag_id": dag_id,
-                                                   "business_date": business_date, "interface": iface[:100], "observed_at": at})
+        upsert(i360_recon_history, "history_key", {**cur, "history_key": f"{pipeline_id or dag_id}:{business_date}:{iface}:{at.strftime('%Y%m%d%H%M%S%f')}"[:300], "dag_id": dag_id,
+                                                   "pipeline_id": pipeline_id, "business_date": business_date, "interface": iface[:100], "observed_at": at})
         n += 1
     return n
 
 
-def verdict_history(dag_id: str, business_date: str) -> list[dict]:
+def verdict_history(dag_id: str, business_date: str, pipeline_id: str | None = None) -> list[dict]:
+    """One pipeline's verdicts for the date, oldest first. With a pipeline id, rows tagged for another pipeline are left out;
+    untagged rows (written before the tag existed) are kept only until the pipeline has a tagged row of its own."""
     with db.engine().connect() as c:
-        return _rows(c.execute(select(i360_verdict_history).where(and_(i360_verdict_history.c.dag_id == dag_id, i360_verdict_history.c.business_date == business_date)).order_by(i360_verdict_history.c.computed_at)))
+        rows = _rows(c.execute(select(i360_verdict_history).where(_history_where(i360_verdict_history, dag_id, business_date, pipeline_id)).order_by(i360_verdict_history.c.computed_at)))
+    return _own(rows, pipeline_id)
 
 
-def recon_history(dag_id: str, business_date: str) -> list[dict]:
+def recon_history(dag_id: str, business_date: str, pipeline_id: str | None = None, interfaces: tuple[str, ...] | None = None) -> list[dict]:
     with db.engine().connect() as c:
-        return _rows(c.execute(select(i360_recon_history).where(and_(i360_recon_history.c.dag_id == dag_id, i360_recon_history.c.business_date == business_date)).order_by(i360_recon_history.c.observed_at)))
+        rows = _rows(c.execute(select(i360_recon_history).where(_history_where(i360_recon_history, dag_id, business_date, pipeline_id)).order_by(i360_recon_history.c.observed_at)))
+    rows = _own(rows, pipeline_id)
+    if interfaces:
+        want = {i.upper() for i in interfaces}
+        rows = [r for r in rows if str(r.get("interface") or "").upper() in want or not r.get("interface")]
+    return rows
+
+
+def _own(rows: list[dict], pipeline_id: str | None) -> list[dict]:
+    if not pipeline_id or not any(r.get("pipeline_id") == pipeline_id for r in rows):
+        return rows
+    return [r for r in rows if r.get("pipeline_id") == pipeline_id]
 
 
 def file_states(business_date: str) -> dict[str, dict]:

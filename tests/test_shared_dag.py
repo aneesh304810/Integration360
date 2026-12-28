@@ -57,3 +57,28 @@ def test_shared_dag_keeps_the_pipelines_apart(client, sources, observed, monkeyp
     # a pipeline id works where a dag id did: the live read, the reconciliation, the rules
     assert client.get(f"/integration360/live/file-cash?date={BD}").json()["dag_id"] == "bbh_file_ingestion"
     assert any(r["pipeline_id"] == "file-cash" for r in client.get("/integration360/recon", params={"date": BD, "dag_id": "file-cash"}).json()["rows"])
+
+
+def test_time_travel_keeps_the_pipelines_on_a_shared_dag_apart(client, sources, observed, monkeypatch):
+    """Eleven file pipelines share one ingestion DAG: each must see its own verdicts and its own files' counts, not the last
+    pipeline judged (the screen showed every pipeline waiting for the parties feeds)."""
+    from integration360.engine.observe import observe
+    from integration360.engine.timeline import timelines
+    from integration360.store import repo
+    s = client.app.state.settings
+    shared = [dataclasses.replace(p, dag_id="bbh_file_ingestion", transformation_dag_id="bbh_transformation_dag") if p.channel == "file" else p for p in s.pipelines]
+    monkeypatch.setattr(s, "pipelines", shared)
+    observe(sources, [BD], s, now=datetime(2026, 12, 17, 12, 0))
+    pos = next(p for p in shared if p.id == "file-pos"); cash = next(p for p in shared if p.id == "file-cash")
+    vh_pos = repo.verdict_history("bbh_file_ingestion", BD, "file-pos"); vh_cash = repo.verdict_history("bbh_file_ingestion", BD, "file-cash")
+    assert vh_pos and vh_cash and vh_pos[-1]["pipeline_id"] == "file-pos" and vh_cash[-1]["pipeline_id"] == "file-cash"
+    assert vh_cash[-1]["status"] == "red" and "RECCASHACTIVITIES" in (vh_cash[-1]["reason"] or "") and "RECCASHACTIVITIES" not in (vh_pos[-1]["reason"] or "")
+    rh_pos = {r["interface"] for r in repo.recon_history("bbh_file_ingestion", BD, "file-pos", pos.interfaces)}
+    assert "EOD_POSITIONS" in rh_pos and "RECCASHACTIVITIES" not in rh_pos
+    t = {x["pipeline_id"]: x for x in timelines([pos, cash], BD)["pipelines"]}
+    assert t["file-pos"]["now"]["verdict"]["reason"] != t["file-cash"]["now"]["verdict"]["reason"]
+    assert all(e["interface"] in {i.upper() for i in cash.interfaces} for e in t["file-cash"]["events"] if e["kind"] == "counts")
+    # judged again with nothing changed: no new line for either
+    n = len(repo.verdict_history("bbh_file_ingestion", BD, "file-pos"))
+    observe(sources, [BD], s, now=datetime(2026, 12, 17, 13, 0))
+    assert len(repo.verdict_history("bbh_file_ingestion", BD, "file-pos")) == n

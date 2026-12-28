@@ -187,8 +187,9 @@ int360_rollup_daily = Table(
 # ST-3 int360_alert_log: what the alert evaluator raised, and where it was sent.
 i360_verdict_history = Table(
     "i360_verdict_history", metadata,                       # every verdict a date ever had, appended when it changed: time travel reads this
-    Column("history_key", String(300), primary_key=True),   # dag_id:business_date:computed_at
+    Column("history_key", String(300), primary_key=True),   # pipeline_id:business_date:computed_at (dag_id before pipelines shared a DAG)
     Column("dag_id", String(200), nullable=False),
+    Column("pipeline_id", String(60)),                       # the pipeline judged; eleven file pipelines share one ingestion DAG
     Column("business_date", String(10), nullable=False),
     Column("status", String(8)),
     Column("completeness", String(12)),
@@ -206,8 +207,9 @@ i360_verdict_history = Table(
 
 i360_recon_history = Table(
     "i360_recon_history", metadata,                         # the counts through the stages as seen at each observation, appended when they changed
-    Column("history_key", String(300), primary_key=True),   # dag_id:business_date:interface:observed_at
+    Column("history_key", String(300), primary_key=True),   # pipeline_id:business_date:interface:observed_at
     Column("dag_id", String(200), nullable=False),
+    Column("pipeline_id", String(60)),
     Column("business_date", String(10), nullable=False),
     Column("interface", String(100)),
     Column("status", String(30)),
