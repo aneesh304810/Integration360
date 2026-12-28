@@ -26,7 +26,23 @@ def timelines_(request: Request, date: str | None = None, business_date: str | N
     """Time travel across every pipeline for one business date (see /timeline/{dag_id} for one)."""
     from ..engine.timeline import timelines
     bd = date_param(date or business_date)
-    return timelines(conf(request).pipelines, bd, as_of, compare, src=sources(request))
+    s = conf(request)
+    return timelines(s.pipelines, bd, as_of, compare, src=sources(request), s=s)
+
+
+@router.get("/timelines/range")
+def timelines_range_(request: Request, to: str | None = None, days: int = Query(5, ge=1, le=10)):
+    """The week view: the timelines of the last `days` business dates up to `to`, weekends and holidays named in between."""
+    from ..engine.timeline import timelines_range
+    s = conf(request)
+    return timelines_range(s.pipelines, date_param(to), days, src=sources(request), s=s)
+
+
+@router.get("/calendar")
+def calendar_(request: Request, from_: str | None = Query(None, alias="from"), to: str | None = None):
+    """Every day between `from` and `to` with its kind (business, weekend, holiday), from the rules' calendar."""
+    from ..engine.timeline import calendar
+    return calendar(date_param(from_), date_param(to), s=conf(request))
 
 
 @router.get("/timeline/{dag_id}")
@@ -39,7 +55,7 @@ def timeline_(request: Request, dag_id: str, date: str | None = None, business_d
     s = conf(request)
     p = s.pipeline(dag_id)
     # a pipeline id resolves to its pipeline, whose DAG may be shared: the history is read for that DAG, that pipeline
-    return timeline(p.dag_id if p is not None and p.id == dag_id else dag_id, bd, as_of, compare, src=sources(request), pipeline=p)
+    return timeline(p.dag_id if p is not None and p.id == dag_id else dag_id, bd, as_of, compare, src=sources(request), pipeline=p, s=s)
 
 
 @router.get("/dag/{dag_id}")

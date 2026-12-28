@@ -53,6 +53,7 @@ retention:                          # days each kind of row is kept; 0 keeps for
 
 calendar:
   weekend: [SAT, SUN]
+  delivery_from: "21:00"            # local time the vendor's files start landing on a business date; a pipeline may set its own `window`
   holidays:                         # dates on which nothing is expected; ISO dates
     - 2026-12-25
     - 2027-01-01

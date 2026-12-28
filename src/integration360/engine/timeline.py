@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from ..config import settings
 from ..store import repo
 
 
@@ -110,25 +111,93 @@ def diff(a: dict, b: dict) -> dict:
     return out
 
 
-def timelines(pipelines, bd: str, as_of: str | None = None, compare: str | None = None, src=None) -> dict:
+def expected(p, bd: str, src=None, schedules: dict | None = None, s=None) -> dict:
+    """The planned moments of a date on a pipeline, drawn before anything happens: when the files start landing (the window), when
+    the ingestion DAG is scheduled to run (its cron, read from the deployed DAG), and the cutoff (the SLA on the next business day).
+    Nothing here is observed; it is what the hub plans, so an empty evening still shows what is due and when."""
+    s = s or settings()
+    win = s.window_start(p, bd)
+    due = s.sla_deadline(p, bd)
+    sched = ""
+    if src is not None and p.dag_id:
+        cache = schedules if schedules is not None else {}
+        if p.dag_id not in cache:
+            try:
+                st = src.dag_structure(p.dag_id)
+            except Exception:  # noqa: BLE001
+                st = None
+            cache[p.dag_id] = str((st or {}).get("schedule") or "")
+        sched = cache[p.dag_id]
+    run_at = s.planned_run(sched, win, bd) if sched else None
+    return {"window_from": _iso(win), "ingestion_at": _iso(run_at), "schedule": sched, "due": _iso(due), "live": bool(p.live)}
+
+
+def timelines(pipelines, bd: str, as_of: str | None = None, compare: str | None = None, src=None, s=None) -> dict:
     """Time travel across every pipeline for one business date: each pipeline's events, its state now and at the moment asked, and
-    what changed; plus the union of moments so one slider can stand every pipeline at the same instant."""
+    what changed; plus the union of moments so one slider can stand every pipeline at the same instant, the planned moments of
+    the date, and the day's place in the calendar."""
     out = []
     moments: set[str] = set()
+    schedules: dict = {}
+    s = s or settings()
     for p in pipelines:
-        t = timeline(p.dag_id, bd, as_of, compare, src=src, pipeline=p)
+        t = timeline(p.dag_id, bd, as_of, compare, src=src, pipeline=p, schedules=schedules, s=s)
         moments.update(t["moments"])
-        out.append({"pipeline_id": p.id, "dag_id": p.dag_id, "name": p.name, "channel": p.channel, "events": t["events"], "now": t["now"], "as_of": t["as_of"], "compare": t["compare"], "diff": t["diff"],
-                    "first_seen": t["first_seen"], "last_seen": t["last_seen"]})
-    return {"business_date": bd, "as_of": as_of, "compare": compare, "moments": sorted(moments), "pipelines": out}
+        out.append({"pipeline_id": p.id, "dag_id": p.dag_id, "name": p.name, "channel": p.channel, "domain": p.domain, "live": bool(p.live), "interfaces": list(p.interfaces),
+                    "events": t["events"], "now": t["now"], "as_of": t["as_of"], "compare": t["compare"], "diff": t["diff"],
+                    "expected": t["expected"], "first_seen": t["first_seen"], "last_seen": t["last_seen"]})
+    planned = [v for p in out for v in (p["expected"].get("window_from"), p["expected"].get("due")) if v]
+    return {"business_date": bd, "as_of": as_of, "compare": compare, "moments": sorted(moments), "pipelines": out,
+            "day_kind": s.day_kind(bd), "axis": {"from": min(list(moments) + planned) if (moments or planned) else None, "to": max(list(moments) + planned) if (moments or planned) else None}}
 
 
-def timeline(dag_id: str, bd: str, as_of: str | None = None, compare: str | None = None, src=None, pipeline=None) -> dict:
+def timelines_range(pipelines, to_bd: str, days: int, src=None, s=None) -> dict:
+    """The timelines of the last `days` business dates up to `to_bd` (weekends and holidays listed as such, with no pipelines):
+    the week view draws one ribbon per date from them."""
+    from datetime import date, timedelta
+    s = s or settings()
+    d = date.fromisoformat(to_bd)
+    dates = []
+    guard = 0
+    while len([x for x in dates if x["kind"] == "business"]) < max(1, min(days, 10)) and guard < 40:
+        kind = s.day_kind(d.isoformat())
+        dates.append({"business_date": d.isoformat(), "kind": kind})
+        d -= timedelta(days=1)
+        guard += 1
+    dates.reverse()
+    out = []
+    for x in dates:
+        if x["kind"] == "business":
+            out.append({**timelines(pipelines, x["business_date"], src=src, s=s), "kind": "business"})
+        else:
+            out.append({"business_date": x["business_date"], "kind": x["kind"], "moments": [], "pipelines": [], "day_kind": x["kind"]})
+    return {"to": to_bd, "days": days, "dates": out}
+
+
+def calendar(from_bd: str, to_bd: str, s=None) -> dict:
+    """Every calendar day in [from_bd, to_bd] with its kind: business, weekend or holiday."""
+    from datetime import date, timedelta
+    s = s or settings()
+    a, b = date.fromisoformat(from_bd), date.fromisoformat(to_bd)
+    if b < a:
+        a, b = b, a
+    if (b - a).days > 400:
+        b = a + timedelta(days=400)
+    days = []
+    d = a
+    while d <= b:
+        days.append({"date": d.isoformat(), "kind": s.day_kind(d.isoformat())})
+        d += timedelta(days=1)
+    return {"from": a.isoformat(), "to": b.isoformat(), "weekend": sorted(s.weekend), "holidays": sorted(h for h in s.holidays if a.isoformat() <= h <= b.isoformat()), "days": days}
+
+
+def timeline(dag_id: str, bd: str, as_of: str | None = None, compare: str | None = None, src=None, pipeline=None, schedules: dict | None = None, s=None) -> dict:
     events = events_for(dag_id, bd, src, pipeline)
     now_state = state_at(events, None)
     then = state_at(events, as_of) if as_of else None
     other = state_at(events, compare) if compare else None
     return {"dag_id": dag_id, "business_date": bd, "events": events, "moments": [e["at"] for e in events], "now": now_state, "as_of": then,
+            "expected": expected(pipeline, bd, src, schedules, s) if pipeline is not None else {"window_from": None, "ingestion_at": None, "schedule": "", "due": None, "live": True},
             "file_moments": sum(1 for e in events if e["kind"] == "file"),
             "compare": other, "diff": (diff(other if other else then, now_state) if (then or other) else None) if not (then and other) else diff(other, then),
             "first_seen": events[0]["at"] if events else None, "last_seen": events[-1]["at"] if events else None}

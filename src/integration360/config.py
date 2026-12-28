@@ -88,6 +88,7 @@ class Pipeline:
     route: str = ""                   # api channel
     loader: str = ""                  # outbound channel: the loader type in the submission registry
     sla: str = ""                     # "HH:MM" local time the pipeline should have closed by
+    window: str = ""                  # "HH:MM" local time the files start landing on the business date (file channel); rules.calendar.delivery_from otherwise
     live: bool = True                 # false while the channel is in development: no verdict is judged, CP 360 shows its demo
 
     accounting: bool = False          # set from rules.accounting_domains when the pipelines are loaded
@@ -257,6 +258,41 @@ class Settings:
         local = datetime.combine(day, time(hh, mm), tzinfo=self.tz)
         return local.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
 
+    def window_start(self, p: Pipeline, business_date: str) -> datetime | None:
+        """When the business date's files start landing: the pipeline's window, else the calendar's delivery_from, as naive UTC.
+        A file date's files land on the evening of that date; the cutoff (sla_deadline) is the next business morning."""
+        w = p.window or str((self.rules.get("calendar") or {}).get("delivery_from") or "")
+        if not w or p.channel not in ("file", "outbound"):
+            return None
+        try:
+            hh, mm = (int(x) for x in w.split(":")[:2])
+            local = datetime.combine(date.fromisoformat(business_date), time(hh, mm), tzinfo=self.tz)
+        except ValueError:
+            return None
+        return local.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+
+    def planned_run(self, schedule: str, after: datetime | None, business_date: str) -> datetime | None:
+        """The first run a cron schedule plans after `after` (naive UTC; Airflow crons are UTC unless the DAG says otherwise):
+        only a plain five-field cron with a fixed minute and hour is read; anything else gives None."""
+        parts = str(schedule or "").split()
+        if len(parts) != 5 or not parts[0].isdigit() or not parts[1].isdigit():
+            return None
+        mm, hh = int(parts[0]), int(parts[1])
+        start = after or datetime.combine(date.fromisoformat(business_date), time(0, 0))
+        cand = datetime.combine(start.date(), time(hh, mm))
+        for _ in range(4):
+            if cand > start:
+                return cand
+            cand += timedelta(days=1)
+        return None
+
+    def day_kind(self, business_date: str) -> str:
+        """business | weekend | holiday for a date, by the calendar."""
+        d = date.fromisoformat(business_date)
+        if d.isoformat() in self.holidays:
+            return "holiday"
+        return "weekend" if d.weekday() in self.weekend else "business"
+
 
 _DEFAULT_THRESHOLDS = {"stale_registry_minutes": 90, "listener_stall_minutes": 20, "box_open_minutes": 60, "submission_age_minutes": 240,
                        "divergence_mads": 3.0, "baseline_dates": 20, "minimum_baseline_dates": 5}
@@ -285,7 +321,7 @@ def load_pipelines(path: str, accounting_domains: set | None = None) -> list[Pip
             restatements=tuple(str(x) for x in (row.get("restatements") or [])),
             transformation_dag_id=str(row.get("transformation_dag_id") or ""),
             topic=str(row.get("topic") or ""), route=str(row.get("route") or ""), loader=str(row.get("loader") or ""), sla=str(row.get("sla") or ""),
-            live=bool(row.get("live", True)),
+            window=str(row.get("window") or ""), live=bool(row.get("live", True)),
             accounting=str(row.get("domain") or "Non-accounting").lower() in (accounting_domains or {"accounting"}),
         ))
     return out

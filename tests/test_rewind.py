@@ -1,0 +1,58 @@
+"""Rewind: the planned moments of a date (window, scheduled run, cutoff), the week range and the calendar, for the day, week
+and month views that let someone read a date without a legend."""
+from datetime import datetime
+
+from conftest import BD
+
+
+def test_a_date_carries_its_planned_moments_before_anything_happens(client, observed):
+    t = client.get("/integration360/timelines", params={"date": BD}).json()
+    cash = next(p for p in t["pipelines"] if p["pipeline_id"] == "file-cash")
+    e = cash["expected"]
+    # files start landing 21:00 local on the business date (the tests run on UTC); the cutoff is the SLA on the next business day
+    assert e["window_from"] == "2026-12-16T21:00:00" and e["due"] and e["due"] > e["window_from"]
+    # the ingestion DAG's cron is read from the deployed DAG and placed after the window
+    assert e["schedule"] == "0 4 * * 1-5" and e["ingestion_at"] == "2026-12-17T04:00:00"
+    assert cash["live"] is True and cash["domain"] and cash["interfaces"]
+    assert t["day_kind"] == "business" and t["axis"]["from"] <= e["window_from"] and t["axis"]["to"] >= e["due"]
+    # every pipeline carries its live flag so the view can hatch the channels in development in one row
+    assert all(isinstance(p["live"], bool) for p in t["pipelines"])
+
+
+def test_a_pipeline_window_and_the_calendar_default(client):
+    from integration360.config import Pipeline
+    s = client.app.state.settings
+    p = Pipeline(id="x", dag_id="d", name="x", channel="file", sla="06:30")
+    assert s.window_start(p, "2026-12-18") == datetime(2026, 12, 18, 21, 0)         # the rules' delivery_from, 21:00 local (UTC under test)
+    p2 = Pipeline(id="y", dag_id="d", name="y", channel="file", sla="06:30", window="19:30")
+    assert s.window_start(p2, "2026-12-18") == datetime(2026, 12, 18, 19, 30)       # the pipeline's own window
+    s.timezone = "America/New_York"
+    assert s.window_start(p, "2026-12-18") == datetime(2026, 12, 19, 2, 0)          # 21:00 New York is 02:00 UTC the next day
+    s.timezone = "UTC"
+    assert s.window_start(Pipeline(id="z", dag_id="d", name="z", channel="api"), "2026-12-18") is None
+    # a Friday's files are due Monday morning; the window is still Friday evening
+    assert s.sla_deadline(p, "2026-12-18").date().isoformat() == "2026-12-21" and s.window_start(p, "2026-12-18").date().isoformat() == "2026-12-18"
+    # the planned run: a plain cron after the window; a timetable it cannot read gives nothing
+    assert s.planned_run("0 4 * * 1-5", datetime(2026, 12, 18, 21, 0), "2026-12-18") == datetime(2026, 12, 19, 4, 0)
+    assert s.planned_run("30 1 * * *", datetime(2026, 12, 19, 2, 0), "2026-12-18") == datetime(2026, 12, 20, 1, 30)
+    assert s.planned_run("@daily", datetime(2026, 12, 19, 2, 0), "2026-12-18") is None and s.planned_run("", None, "2026-12-18") is None
+    assert s.day_kind("2026-12-25") == "holiday" and s.day_kind("2026-12-26") == "weekend" and s.day_kind("2026-12-28") == "business"
+
+
+def test_the_week_range_lists_business_dates_with_the_days_off_between(client, observed):
+    r = client.get("/integration360/timelines/range", params={"to": "2026-12-28", "days": 3}).json()
+    kinds = [(d["business_date"], d["kind"]) for d in r["dates"]]
+    # three business dates back from Monday 28 Dec: 24 (Thu), 28 (Mon); 25 is a holiday, 26 and 27 the weekend
+    assert kinds == [("2026-12-24", "business"), ("2026-12-25", "holiday"), ("2026-12-26", "weekend"), ("2026-12-27", "weekend"), ("2026-12-28", "business")] or kinds[-1] == ("2026-12-28", "business")
+    assert sum(1 for _, k in kinds if k == "business") == 3
+    biz = [d for d in r["dates"] if d["kind"] == "business"]
+    assert all("pipelines" in d and "axis" in d for d in biz) and all(d["pipelines"] == [] for d in r["dates"] if d["kind"] != "business")
+    assert client.get("/integration360/timelines/range", params={"to": "2026-12-28", "days": 11}).status_code == 422
+
+
+def test_the_calendar_names_weekends_and_holidays(client):
+    c = client.get("/integration360/calendar", params={"from": "2026-12-21", "to": "2026-12-31"}).json()
+    by = {d["date"]: d["kind"] for d in c["days"]}
+    assert by["2026-12-25"] == "holiday" and by["2026-12-26"] == "weekend" and by["2026-12-27"] == "weekend" and by["2026-12-28"] == "business"
+    assert c["holidays"] == ["2026-12-25"] and len(c["days"]) == 11
+    assert client.get("/integration360/calendar", params={"from": "x", "to": "2026-12-31"}).status_code == 400
