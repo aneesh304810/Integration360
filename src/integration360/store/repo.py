@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import Table, and_, or_, select
 
 from . import db
-from .schema import i360_collection, i360_correction, i360_event, i360_file_state, i360_recon_history, i360_verdict_history, i360_lineage_edge, i360_lineage_manifest, i360_lineage_node, i360_note, i360_run, i360_task, i360_test, int360_alert_log, int360_rollup_daily, int360_saved_view, int360_verdict_snapshot
+from .schema import i360_value_lookup, i360_collection, i360_correction, i360_event, i360_file_state, i360_recon_history, i360_verdict_history, i360_lineage_edge, i360_lineage_manifest, i360_lineage_node, i360_note, i360_run, i360_task, i360_test, int360_alert_log, int360_rollup_daily, int360_saved_view, int360_verdict_snapshot
 
 
 def _rows(res) -> list[dict]:
@@ -545,3 +545,35 @@ def counts() -> dict:
     from sqlalchemy import func
     with db.engine().connect() as c:
         return {t.name: c.execute(select(func.count()).select_from(t)).scalar() for t in (i360_run, i360_task, i360_test, i360_event, i360_note, int360_verdict_snapshot, int360_rollup_daily, int360_alert_log)}
+
+
+# ------------------------------------------------------------------ data point lookups: the audit of every look at a value
+def record_lookup(user_id: str, dataset: str, business_date: str | None, business_key: str, tables: str, result_count: int | None,
+                  decision: str, client: str = "") -> str:
+    import uuid
+    lid = uuid.uuid4().hex[:32]
+    with db.engine().begin() as c:
+        c.execute(i360_value_lookup.insert().values(lookup_id=lid, user_id=str(user_id or "")[:100], at=db.now(), dataset=str(dataset or "")[:40],
+                                                   business_date=(business_date or None), business_key=str(business_key or "")[:400],
+                                                   tables=str(tables or "")[:400], result_count=result_count, decision=str(decision)[:20],
+                                                   client=str(client or "")[:100]))
+    return lid
+
+
+def lookups(days: int = 31, user_id: str | None = None, limit: int = 500) -> list[dict]:
+    with db.engine().connect() as c:
+        q = select(i360_value_lookup).where(i360_value_lookup.c.at >= db.now() - timedelta(days=days))
+        if user_id:
+            q = q.where(i360_value_lookup.c.user_id == user_id)
+        return _rows(c.execute(q.order_by(i360_value_lookup.c.at.desc()).limit(limit)))
+
+
+def backfill_dates(dag_id: str | None, dates: list[str]) -> set:
+    """The business dates in `dates` that a collection tagged as backfilled (a correction of kind backfill), for the pipeline."""
+    if not dates:
+        return set()
+    with db.engine().connect() as c:
+        q = select(i360_correction.c.business_date).where(i360_correction.c.kind == "backfill", i360_correction.c.business_date.in_(dates))
+        if dag_id:
+            q = q.where(i360_correction.c.dag_id == dag_id)
+        return {r[0] for r in c.execute(q)}

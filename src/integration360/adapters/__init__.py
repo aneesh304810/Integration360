@@ -16,6 +16,7 @@ from .inbox_reader import InboxReader
 from .landing_trailer_reader import LandingTrailerReader
 from .loader_status_reader import LoaderStatusReader
 from .oracle import FakeSource, OracleSource, Source, default_source, staging_source, target_source
+from .datapoint_reader import DatapointError, DatapointReader
 from .oracle_control_reader import OracleControlReader
 from .splunk_reader import SplunkReader
 from .target_reader import TargetReader
@@ -55,6 +56,9 @@ class Sources:
         self.dbt = dbt or DbtResultsReader(s.dbt_artifacts)
         self.landing = landing or LandingTrailerReader(os.environ.get("I360_LANDING_FOLDER", "").strip())
         self.inbox = InboxReader()
+        self.datapoint = DatapointReader(source, self.staging_source, s.raw_schema, s.staging_schema, s.oracle_schema, s.datasets,
+                                         restricted=s.restricted_columns, registry_table=str(s.tables.get("file_registry") or "FILE_REGISTRY"),
+                                         to_utc=s.registry_to_utc)
         self.archive = ArchiveReader(s.event_archive)
         self.splunk = splunk or SplunkReader(s.splunk_url, s.splunk_token, s.splunk_index, s.splunk_sourcetypes, s.splunk_search)
         self.source = source
@@ -72,6 +76,7 @@ class Sources:
         """Which sources are connected, for /health and the estate board."""
         return {
             "oracle_control": {"available": self.control.available, "reason": getattr(self.source, "reason", "")},
+            "datapoint": {"available": self.datapoint.available, "reason": self.datapoint.reason, "via": f"{len(self.datapoint.datasets)} dataset(s); values read live, never kept"},
             "hub_exceptions": {"available": self.hub.available, "reason": getattr(self.staging_source, "reason", ""),
                                "via": "the control connection" if self.hub.same_connection else "its own staging connection; bad rows joined in memory"},
             "target": {"available": self.target.available, "reason": self.target.reason},

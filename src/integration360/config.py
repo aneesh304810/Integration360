@@ -95,6 +95,38 @@ class Pipeline:
 
 
 @dataclass
+class DatasetSource:
+    """One table a dataset's versions come from: the business date's own delivery, or a change feed carrying later rows."""
+    table: str
+    feed: str = ""
+    kind: str = "delivery"   # delivery | change
+
+
+@dataclass
+class Dataset:
+    """A business record people may look up over time: its key, the columns shown, where versions come from. See config/datasets.yml."""
+    id: str
+    name: str
+    key: list
+    search: list = field(default_factory=list)
+    measures: list = field(default_factory=list)
+    context: list = field(default_factory=list)
+    business_date: str = "BUSINESS_DATE"
+    pipeline: str = ""
+    now_table: str = ""
+    now_layer: str = "staging"
+    versions: list = field(default_factory=list)
+
+    @property
+    def columns(self) -> list:
+        seen, out = set(), []
+        for c in list(self.key) + list(self.search) + list(self.measures) + list(self.context):
+            if c not in seen:
+                seen.add(c); out.append(c)
+        return out
+
+
+@dataclass
 class Settings:
     store_url: str = "sqlite:///./integration360.db"
     oracle_dsn: str = ""
@@ -130,6 +162,9 @@ class Settings:
     gateway_token: str = ""
     schema_registry_file: str = ""
     pipelines_file: str = "config/pipelines.yml"
+    datasets_file: str = "config/datasets.yml"
+    datasets: list = field(default_factory=list)   # Dataset rows; see config/datasets.yml
+    restricted_columns: list = field(default_factory=list)
     webhook_secret: str = ""
     ingest_token: str = ""
     observe_every_s: int = 300
@@ -228,6 +263,8 @@ class Settings:
         if not env("I360_GATE_SYSTEM_EVENT") and (s.rules.get("gate") or {}).get("system_event"):
             s.gate_system_event = str(s.rules["gate"]["system_event"])
         s.pipelines = load_pipelines(s.pipelines_file, s.accounting_domains)
+        s.datasets_file = env("I360_DATASETS_FILE", "config/datasets.yml")
+        s.datasets, s.restricted_columns = load_datasets(s.datasets_file)
         return s
 
     @property
@@ -317,6 +354,40 @@ def load_rules(path: str) -> dict:
         return {}
     doc = yaml.safe_load(p.read_text()) or {}
     return doc if isinstance(doc, dict) else {}
+
+
+def load_datasets(path: str) -> tuple[list[Dataset], list[str]]:
+    """The datasets file: (datasets, restricted column names). A dataset whose names are not identifiers is skipped with a
+    warning rather than failing the service: the screen then says the dataset is not configured."""
+    import logging
+    import re
+    IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9_$#]{0,127}$")
+    p = config_path(path)
+    if not p.exists():
+        return [], []
+    doc = yaml.safe_load(p.read_text()) or {}
+    out: list[Dataset] = []
+    bad = lambda names: [n for n in names if not IDENT.match(str(n or ""))]  # noqa: E731
+    for row in doc.get("datasets") or []:
+        try:
+            key = [str(c).upper() for c in row.get("key") or []]
+            srch = [str(c).upper() for c in row.get("search") or []]
+            meas = [str(c).upper() for c in row.get("measures") or []]
+            ctx = [str(c).upper() for c in row.get("context") or []]
+            now = row.get("now") or {}
+            vers = [DatasetSource(table=str(v["table"]).upper(), feed=str(v.get("feed") or ""), kind=str(v.get("kind") or "delivery").lower())
+                    for v in row.get("versions") or []]
+            names = key + srch + meas + ctx + [str(now.get("table") or "X"), str(row.get("business_date") or "BUSINESS_DATE")] + [v.table for v in vers]
+            if not key or bad(names):
+                logging.getLogger("integration360").warning("dataset %s skipped: bad identifiers %s", row.get("id"), bad(names) or "no key")
+                continue
+            out.append(Dataset(id=str(row["id"]), name=str(row.get("name") or row["id"]), key=key, search=srch, measures=meas, context=ctx,
+                               business_date=str(row.get("business_date") or "BUSINESS_DATE").upper(), pipeline=str(row.get("pipeline") or ""),
+                               now_table=str(now.get("table") or "").upper(), now_layer=str(now.get("layer") or "staging").lower(), versions=vers))
+        except (KeyError, TypeError, AttributeError) as e:
+            logging.getLogger("integration360").warning("dataset %s skipped: %s", row.get("id") if isinstance(row, dict) else row, e)
+    restricted = [str(c).upper() for c in doc.get("restricted") or []]
+    return out, restricted
 
 
 def load_pipelines(path: str, accounting_domains: set | None = None) -> list[Pipeline]:

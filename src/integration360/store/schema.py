@@ -146,6 +146,21 @@ i360_note = Table(
     Column("created_at", DateTime, nullable=False),
 )
 
+# Data point time travel keeps no value: only the lookup, so every look at a business record is written down.
+i360_value_lookup = Table(
+    "i360_value_lookup", metadata,
+    Column("lookup_id", String(40), primary_key=True),
+    Column("user_id", String(100), nullable=False),
+    Column("at", DateTime, nullable=False),
+    Column("dataset", String(40), nullable=False),
+    Column("business_date", String(10)),
+    Column("business_key", String(400)),
+    Column("tables", String(400)),
+    Column("result_count", Integer),
+    Column("decision", String(20), nullable=False),   # allowed | denied | unavailable
+    Column("client", String(100)),
+)
+
 # ST-1 int360_verdict_snapshot: the three answers per pipeline and business date, as computed.
 int360_verdict_snapshot = Table(
     "int360_verdict_snapshot", metadata,
