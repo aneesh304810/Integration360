@@ -56,3 +56,18 @@ def test_the_calendar_names_weekends_and_holidays(client):
     assert by["2026-12-25"] == "holiday" and by["2026-12-26"] == "weekend" and by["2026-12-27"] == "weekend" and by["2026-12-28"] == "business"
     assert c["holidays"] == ["2026-12-25"] and len(c["days"]) == 11
     assert client.get("/integration360/calendar", params={"from": "x", "to": "2026-12-31"}).status_code == 400
+
+
+def test_a_week_reads_the_registry_once_per_date_and_the_dag_once(client, sources, observed):
+    """A week is five dates by sixteen pipelines: the registry is read once per date, the deployed DAG once, not per pipeline."""
+    calls = {"registry": 0, "structure": 0}
+    real_reg, real_st = sources.control.registry, sources.dag_structure
+    sources.control.registry = lambda bd: (calls.__setitem__("registry", calls["registry"] + 1), real_reg(bd))[1]
+    sources.dag_structure = lambda d: (calls.__setitem__("structure", calls["structure"] + 1), real_st(d))[1]
+    try:
+        r = client.get("/integration360/timelines/range", params={"to": BD, "days": 3}).json()
+    finally:
+        sources.control.registry, sources.dag_structure = real_reg, real_st
+    biz = [d for d in r["dates"] if d["kind"] == "business"]
+    dags = {p.dag_id for p in client.app.state.settings.pipelines if p.dag_id}
+    assert len(biz) == 3 and calls["registry"] == 3 and calls["structure"] <= len(dags)

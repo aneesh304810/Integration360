@@ -15,7 +15,7 @@ def _iso(v):
     return v.isoformat(timespec="seconds") if isinstance(v, datetime) else (str(v) if v else None)
 
 
-def file_events(src, pipeline, bd: str) -> list[dict]:
+def file_events(src, pipeline, bd: str, cache: dict | None = None) -> list[dict]:
     """The hub's own history of the date's files, from the registry row's timestamps: received, validated or quarantined, loaded,
     archived. These moments exist from the day the hub started, before Integration 360 first looked, so time travel reaches back
     to them with nothing stored here."""
@@ -23,7 +23,14 @@ def file_events(src, pipeline, bd: str) -> list[dict]:
     if src is None or pipeline is None or not getattr(src.control, "available", False):
         return out
     want = {i.upper() for i in (pipeline.interfaces or ())}
-    for r in src.control.registry(bd):
+    # the registry is read once per date and shared by every pipeline on it: eleven file pipelines, one query
+    if cache is not None:
+        if ("registry", bd) not in cache:
+            cache[("registry", bd)] = src.control.registry(bd)
+        rows = cache[("registry", bd)]
+    else:
+        rows = src.control.registry(bd)
+    for r in rows:
         fn = str(r.get("file_name") or "").upper()
         if want and fn not in want:
             continue
@@ -44,8 +51,16 @@ def file_events(src, pipeline, bd: str) -> list[dict]:
     return out
 
 
-def events_for(dag_id: str, bd: str, src=None, pipeline=None) -> list[dict]:
-    out: list[dict] = file_events(src, pipeline, bd)
+def _cached(cache, key, fn):
+    if cache is None:
+        return fn()
+    if key not in cache:
+        cache[key] = fn()
+    return cache[key]
+
+
+def events_for(dag_id: str, bd: str, src=None, pipeline=None, cache: dict | None = None) -> list[dict]:
+    out: list[dict] = file_events(src, pipeline, bd, cache)
     pid = pipeline.id if pipeline is not None else None
     ifaces = tuple(pipeline.interfaces) if pipeline is not None and pipeline.interfaces else None
     for v in repo.verdict_history(dag_id, bd, pid):
@@ -55,17 +70,18 @@ def events_for(dag_id: str, bd: str, src=None, pipeline=None) -> list[dict]:
         out.append({"at": r["observed_at"], "kind": "counts", "interface": r["interface"], "status": r.get("status"),
                     "title": f"{r['interface']}: {r.get('status') or ''} promised {r.get('promised')} loaded {r.get('loaded')} passed {r.get('passed')} merged {r.get('merged')} landed {r.get('landed')}",
                     "detail": {k: r.get(k) for k in ("status", "promised", "loaded", "staged", "held", "passed", "merged", "landed", "ok")}})
-    for c in repo.corrections(days=4000, dag_id=dag_id, business_date=bd):
+    # what is keyed by the DAG is read once for every pipeline sharing it
+    for c in _cached(cache, ("corrections", dag_id, bd), lambda: repo.corrections(days=4000, dag_id=dag_id, business_date=bd)):
         if ifaces and c.get("file_name") and str(c["file_name"]).upper() not in {i.upper() for i in ifaces}:
             continue    # a shared DAG's correction to another pipeline's file
         out.append({"at": c["detected_at"], "kind": "correction", "subkind": c["kind"], "file_name": c.get("file_name"), "title": c.get("detail") or c["kind"],
                     "detail": {k: c.get(k) for k in ("kind", "file_name", "before_status", "after_status", "before_error_code", "after_error_code", "before_retry", "after_retry", "before_rows", "after_rows", "run_key")}})
-    for run in repo.runs_for(dag_id, 50, bd):
+    for run in _cached(cache, ("runs", dag_id, bd), lambda: repo.runs_for(dag_id, 50, bd)):
         out.append({"at": run.get("started_at") or run.get("received_at"), "kind": "run", "run_key": run.get("run_key"), "status": run.get("state"),
                     "title": f"run {str(run.get('run_id') or '').split('__')[0] or ''} {run.get('state') or ''}".strip(),
                     "detail": {"run_id": run.get("run_id"), "state": run.get("state"), "started_at": _iso(run.get("started_at")), "ended_at": _iso(run.get("ended_at")),
                                "tasks": [{"task_id": t.get("task_id"), "state": t.get("state"), "error_code": t.get("error_code")} for t in run.get("tasks") or [] if t.get("state") in ("failed", "upstream_failed")][:10]}})
-    for n in repo.notes(dag_id):
+    for n in _cached(cache, ("notes", dag_id), lambda: repo.notes(dag_id)):
         if n.get("business_date") == bd:
             out.append({"at": n.get("created_at"), "kind": "note", "title": (n.get("root_cause") or "")[:200], "detail": {"root_cause": n.get("root_cause"), "action": n.get("action"), "author": n.get("author")}})
     out = [e for e in out if isinstance(e.get("at"), datetime)]
@@ -112,6 +128,7 @@ def diff(a: dict, b: dict) -> dict:
 
 
 def expected(p, bd: str, src=None, schedules: dict | None = None, s=None) -> dict:
+    """schedules: a cache of dag_id -> cron, shared across pipelines and dates so the deployed DAG is read once."""
     """The planned moments of a date on a pipeline, drawn before anything happens: when the files start landing (the window), when
     the ingestion DAG is scheduled to run (its cron, read from the deployed DAG), and the cutoff (the SLA on the next business day).
     Nothing here is observed; it is what the hub plans, so an empty evening still shows what is due and when."""
@@ -132,16 +149,17 @@ def expected(p, bd: str, src=None, schedules: dict | None = None, s=None) -> dic
     return {"window_from": _iso(win), "ingestion_at": _iso(run_at), "schedule": sched, "due": _iso(due), "live": bool(p.live)}
 
 
-def timelines(pipelines, bd: str, as_of: str | None = None, compare: str | None = None, src=None, s=None) -> dict:
+def timelines(pipelines, bd: str, as_of: str | None = None, compare: str | None = None, src=None, s=None, cache: dict | None = None) -> dict:
     """Time travel across every pipeline for one business date: each pipeline's events, its state now and at the moment asked, and
     what changed; plus the union of moments so one slider can stand every pipeline at the same instant, the planned moments of
     the date, and the day's place in the calendar."""
     out = []
     moments: set[str] = set()
-    schedules: dict = {}
+    cache = cache if cache is not None else {}
+    schedules = cache.setdefault("schedules", {})
     s = s or settings()
     for p in pipelines:
-        t = timeline(p.dag_id, bd, as_of, compare, src=src, pipeline=p, schedules=schedules, s=s)
+        t = timeline(p.dag_id, bd, as_of, compare, src=src, pipeline=p, schedules=schedules, s=s, cache=cache)
         moments.update(t["moments"])
         out.append({"pipeline_id": p.id, "dag_id": p.dag_id, "name": p.name, "channel": p.channel, "domain": p.domain, "live": bool(p.live), "interfaces": list(p.interfaces),
                     "events": t["events"], "now": t["now"], "as_of": t["as_of"], "compare": t["compare"], "diff": t["diff"],
@@ -166,9 +184,10 @@ def timelines_range(pipelines, to_bd: str, days: int, src=None, s=None) -> dict:
         guard += 1
     dates.reverse()
     out = []
+    cache: dict = {}    # one registry read per date, one DAG read for the week
     for x in dates:
         if x["kind"] == "business":
-            out.append({**timelines(pipelines, x["business_date"], src=src, s=s), "kind": "business"})
+            out.append({**timelines(pipelines, x["business_date"], src=src, s=s, cache=cache), "kind": "business"})
         else:
             out.append({"business_date": x["business_date"], "kind": x["kind"], "moments": [], "pipelines": [], "day_kind": x["kind"]})
     return {"to": to_bd, "days": days, "dates": out}
@@ -191,8 +210,8 @@ def calendar(from_bd: str, to_bd: str, s=None) -> dict:
     return {"from": a.isoformat(), "to": b.isoformat(), "weekend": sorted(s.weekend), "holidays": sorted(h for h in s.holidays if a.isoformat() <= h <= b.isoformat()), "days": days}
 
 
-def timeline(dag_id: str, bd: str, as_of: str | None = None, compare: str | None = None, src=None, pipeline=None, schedules: dict | None = None, s=None) -> dict:
-    events = events_for(dag_id, bd, src, pipeline)
+def timeline(dag_id: str, bd: str, as_of: str | None = None, compare: str | None = None, src=None, pipeline=None, schedules: dict | None = None, s=None, cache: dict | None = None) -> dict:
+    events = events_for(dag_id, bd, src, pipeline, cache)
     now_state = state_at(events, None)
     then = state_at(events, as_of) if as_of else None
     other = state_at(events, compare) if compare else None
