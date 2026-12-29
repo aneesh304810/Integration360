@@ -116,11 +116,12 @@ class Dataset:
     now_table: str = ""
     now_layer: str = "staging"
     versions: list = field(default_factory=list)
+    adjustment: dict = field(default_factory=dict)   # {type, old, new}: columns where a change file states what it corrected
 
     @property
     def columns(self) -> list:
         seen, out = set(), []
-        for c in list(self.key) + list(self.search) + list(self.measures) + list(self.context):
+        for c in list(self.key) + list(self.search) + list(self.measures) + list(self.context) + [self.adjustment[k] for k in ("type", "old", "new") if self.adjustment.get(k)]:
             if c not in seen:
                 seen.add(c); out.append(c)
         return out
@@ -377,13 +378,14 @@ def load_datasets(path: str) -> tuple[list[Dataset], list[str]]:
             now = row.get("now") or {}
             vers = [DatasetSource(table=str(v["table"]).upper(), feed=str(v.get("feed") or ""), kind=str(v.get("kind") or "delivery").lower())
                     for v in row.get("versions") or []]
-            names = key + srch + meas + ctx + [str(now.get("table") or "X"), str(row.get("business_date") or "BUSINESS_DATE")] + [v.table for v in vers]
+            adj = {k: str(v).upper() for k, v in (row.get("adjustment") or {}).items() if k in ("type", "old", "new") and v}
+            names = key + srch + meas + ctx + list(adj.values()) + [str(now.get("table") or "X"), str(row.get("business_date") or "BUSINESS_DATE")] + [v.table for v in vers]
             if not key or bad(names):
                 logging.getLogger("integration360").warning("dataset %s skipped: bad identifiers %s", row.get("id"), bad(names) or "no key")
                 continue
             out.append(Dataset(id=str(row["id"]), name=str(row.get("name") or row["id"]), key=key, search=srch, measures=meas, context=ctx,
                                business_date=str(row.get("business_date") or "BUSINESS_DATE").upper(), pipeline=str(row.get("pipeline") or ""),
-                               now_table=str(now.get("table") or "").upper(), now_layer=str(now.get("layer") or "staging").lower(), versions=vers))
+                               now_table=str(now.get("table") or "").upper(), now_layer=str(now.get("layer") or "staging").lower(), versions=vers, adjustment=adj))
         except (KeyError, TypeError, AttributeError) as e:
             logging.getLogger("integration360").warning("dataset %s skipped: %s", row.get("id") if isinstance(row, dict) else row, e)
     restricted = [str(c).upper() for c in doc.get("restricted") or []]

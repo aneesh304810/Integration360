@@ -39,8 +39,13 @@ def test_the_datasets_file_is_read_and_restricted_columns_never_come_back(env):
     from integration360.config import settings
     s = settings()
     ids = [d.id for d in s.datasets]
-    assert ids == ["positions", "transactions"]
+    assert ids == ["positions", "transactions", "transaction_details", "taxlots"]
     pos = s.datasets[0]
+    txn, det, lots = s.datasets[1], s.datasets[2], s.datasets[3]
+    assert txn.adjustment == {"type": "ADJUSTMENT_TYPE", "old": "ADJ_OLD_VALUE", "new": "ADJ_NEW_VALUE"} and "ADJ_NEW_VALUE" in txn.columns
+    assert det.key == ["TRANSACTION_ID", "TRANSACTION_DETAIL_ID"] and [v.table for v in det.versions] == ["RAW_TRANSACTION_DETAIL", "RAW_TRANSACTION_DETAIL_UPD"]
+    assert lots.key == ["TAXLOT_ID"] and lots.now_table == "INT_TAXLOT" and [v.kind for v in lots.versions] == ["delivery"] and not lots.adjustment
+    assert "PAYMENT_DETAILS" in s.restricted_columns and "BENEFICIARY" in s.restricted_columns
     assert pos.key == ["TAXLOT_PORTFOLIO_ID", "TRD_INSTRUMENT_ID"] and pos.search == ["ACCOUNT_NUMBER", "INSTRUMENT_ID"]
     assert pos.now_table == "INT_EOD_POSITIONS" and [v.kind for v in pos.versions] == ["delivery", "change"]
     assert "NAME" in s.restricted_columns and "TAX_ID" in s.restricted_columns
@@ -115,7 +120,7 @@ def test_the_routes_are_gated_and_every_lookup_is_written_down_without_the_value
     key = {"dataset": "positions", "business_date": BD, "TAXLOT_PORTFOLIO_ID": "2048", "TRD_INSTRUMENT_ID": "7711"}
     # the datasets route carries no value, so it is open
     ds = client.get("/integration360/datapoint/datasets").json()
-    assert ds["available"] is True and [d["id"] for d in ds["datasets"]] == ["positions", "transactions"] and ds["gate"] == "admin token"
+    assert ds["available"] is True and [d["id"] for d in ds["datasets"]] == ["positions", "transactions", "transaction_details", "taxlots"] and ds["gate"] == "admin token"
     # standalone: no token, no values, and the refusal is on record
     assert client.get("/integration360/datapoint/versions", params=key).status_code == 403
     assert client.get("/integration360/datapoint/search", params={"dataset": "positions", "ACCOUNT_NUMBER": "ACCT-2048"}).status_code == 403
@@ -147,3 +152,33 @@ def test_an_unknown_dataset_and_a_missing_key_column_answer_plainly(client, env,
     assert client.get("/integration360/datapoint/versions", params={"dataset": "cash", "business_date": BD}, headers=h).status_code == 404
     r = client.get("/integration360/datapoint/versions", params={"dataset": "positions", "business_date": BD, "TAXLOT_PORTFOLIO_ID": "2048"}, headers=h)
     assert r.status_code == 502 and "TRD_INSTRUMENT_ID" in r.json()["detail"]
+
+
+def test_a_change_file_that_states_its_own_adjustment_is_a_correction_even_when_no_listed_measure_moved(env):
+    """Transaction update files carry ADJUSTMENT_TYPE / ADJ_OLD_VALUE / ADJ_NEW_VALUE: the file's own word on what it corrected."""
+    from integration360.adapters import FakeSource
+    from integration360.adapters.datapoint_reader import DatapointReader
+    from integration360.config import settings
+    s = settings()
+    base = {"TRANSACTION_ID": 9001, "ACCOUNT_ID": 55, "INSTRUMENT_ID": 7711, "QUANTITY": "500", "PRICE": "10", "UNIT_PRICE": "10", "NET_TRANSACTION_AMOUNT": "5000",
+            "BASE_TRANSACTION_AMOUNT": "5000", "COST": "5000", "BASE_COST": "5000", "ORIGINAL_COST_LOCAL": "5000", "ORIGINAL_COST_BASE": "5000",
+            "CURRENT_FACE_AMT": "0", "NET_ACCRUED_INTEREST_AMT": "0", "NET_TAXES_AMT": "0", "TRADE_DATE": "20261216", "SETTLEMENT_DATE": "20261218",
+            "TRANSACTION_DATE": "20261216", "TRANSACTION_TYPE": "BUY", "ADJUSTMENT_TYPE": None, "ADJ_OLD_VALUE": None, "ADJ_NEW_VALUE": None,
+            "BUSINESS_DATE": datetime(2026, 12, 16), "FILE_REGISTRY_ID": 601, "FILE_ROW_NUMBER": 7}
+    upd = {**base, "SETTLEMENT_DATE": "20261219", "ADJUSTMENT_TYPE": "SETTLEMENT_DATE", "ADJ_OLD_VALUE": "20261218", "ADJ_NEW_VALUE": "20261219",
+           "BUSINESS_DATE": datetime(2026, 12, 17), "FILE_REGISTRY_ID": 640, "FILE_ROW_NUMBER": 2}
+    reg = [{"FILE_REGISTRY_ID": 601, "FILE_NAME": "TRANSACTIONHEADER", "SRC_FILE_NAME": "th_20261216.out", "BUSINESS_DATE": datetime(2026, 12, 16),
+            "STATUS": "ARCHIVED", "LOAD_END_TS": datetime(2026, 12, 17, 2, 0), "ARCHIVE_TS": None, "RETRY_COUNT": 0},
+           {"FILE_REGISTRY_ID": 640, "FILE_NAME": "TRANSACTIONHEADERUPD", "SRC_FILE_NAME": "thu_20261217.out", "BUSINESS_DATE": datetime(2026, 12, 17),
+            "STATUS": "ARCHIVED", "LOAD_END_TS": datetime(2026, 12, 18, 2, 0), "ARCHIVE_TS": None, "RETRY_COUNT": 0}]
+    fake = FakeSource({"RAW_TRANSACTION_HEADER": [base], "RAW_TRANSACTION_HEADER_UPD": [upd], "FILE_REGISTRY": reg, "INT_TRANSACTION_HEADER": [upd]})
+    rdr = DatapointReader(fake, fake, "", "", "", s.datasets, restricted=s.restricted_columns)
+    r = rdr.versions(rdr.dataset("transactions"), {"TRANSACTION_ID": "9001"}, "2026-12-16")
+    v1, v2 = r["versions"]
+    assert v1["adjustment"] is None and v1["kind"] == "original"
+    assert v2["kind"] == "correction" and v2["changes"] == []   # no measure moved; the file itself says what changed
+    assert v2["adjustment"] == {"type": "SETTLEMENT_DATE", "from": "20261218", "to": "20261219", "differs": True}
+    assert v2["context"]["SETTLEMENT_DATE"] == "20261219"
+    # the adjustment columns were selected from both tables, and nothing restricted was
+    sqls = [q for q, _ in fake.calls if "RAW_TRANSACTION_HEADER" in q]
+    assert all("ADJ_NEW_VALUE" in q and "NARRATIVE" not in q and "BENEFICIARY" not in q for q in sqls)

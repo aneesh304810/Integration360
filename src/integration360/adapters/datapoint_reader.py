@@ -211,11 +211,21 @@ class DatapointReader:
                     if a != b:
                         changes.append({"column": m, "from": _json(a), "to": _json(b)})
             row_bd = _date(u.get(d.business_date)) or business_date
+            adjustment = None
+            adj = d.adjustment or {}
+            if adj.get("type") and str(u.get(adj["type"]) or "").strip():
+                old, new = u.get(adj.get("old") or ""), u.get(adj.get("new") or "")
+                txt = lambda x: None if x in (None, "") else str(x).strip()  # noqa: E731
+                o, n = txt(old), txt(new)
+                no, nn = _num(o), _num(n)
+                adjustment = {"type": str(u.get(adj["type"])).strip(), "from": o, "to": n,
+                              "differs": (no != nn) if (no is not None and nn is not None) else (o != n) if (o is not None or n is not None) else False}
             if v.kind == "delivery":
                 kind = "original" if not seen_delivery else "re-delivery"
                 seen_delivery = True
             else:
-                kind = "correction" if changes else ("change feed, no difference" if prev is not None else "change feed")
+                kind = ("correction" if changes or (adjustment and adjustment["differs"])
+                        else ("change feed, no difference" if prev is not None else "change feed"))
             late = bool(exact and v.kind == "delivery" and at > due)
             backfill = bool(backfill_dates and row_bd in backfill_dates)
             out.append({"n": len(out) + 1, "kind": kind, "late": late, "backfill": backfill, "known_at": _iso(at), "known_at_exact": exact,
@@ -223,7 +233,7 @@ class DatapointReader:
                         "file": {"registry_id": rid, "name": r.get("SRC_FILE_NAME") or r.get("FILE_NAME"), "status": r.get("STATUS"),
                                  "row": int(u["FILE_ROW_NUMBER"]) if u.get("FILE_ROW_NUMBER") not in (None, "") else None,
                                  "retry": r.get("RETRY_COUNT")},
-                        "values": values, "context": context, "changes": changes})
+                        "values": values, "context": context, "changes": changes, "adjustment": adjustment})
             prev = u
         now = None
         if d.now_table:

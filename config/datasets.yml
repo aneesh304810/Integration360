@@ -26,12 +26,45 @@ datasets:
     business_date: BUSINESS_DATE
     measures: [QUANTITY, PRICE, UNIT_PRICE, NET_TRANSACTION_AMOUNT, BASE_TRANSACTION_AMOUNT, COST, BASE_COST,
                ORIGINAL_COST_LOCAL, ORIGINAL_COST_BASE, CURRENT_FACE_AMT, NET_ACCRUED_INTEREST_AMT, NET_TAXES_AMT]
-    context: [TRADE_DATE, SETTLEMENT_DATE, TRANSACTION_DATE]
+    context: [TRADE_DATE, SETTLEMENT_DATE, TRANSACTION_DATE, TRANSACTION_TYPE]
+    adjustment: {type: ADJUSTMENT_TYPE, old: ADJ_OLD_VALUE, new: ADJ_NEW_VALUE}   # the file's own statement of what it corrected
     now: {table: INT_TRANSACTION_HEADER, layer: staging}
     versions:
       - {table: RAW_TRANSACTION_HEADER, feed: TRANSACTIONHEADER, kind: delivery}
       - {table: RAW_TRANSACTION_HEADER_UPD, feed: TRANSACTIONHEADERUPD, kind: change}
+  - id: transaction_details
+    name: Transaction details
+    pipeline: file-txn
+    key: [TRANSACTION_ID, TRANSACTION_DETAIL_ID]
+    search: [ACCOUNT_ID, PORTFOLIO_ID]
+    business_date: BUSINESS_DATE
+    measures: [TRANSACTION_AMT, TRANSACTION_QTY, TRANSACTION_AMT_BASE, ORIGINAL_FEE_AMT, FEE_BASIS_VALUE, FX_FORWARD_CONTRACT_AMT]
+    context: [COMPONENT_TYPE, FEE_TYPE, TAX_TYPE, TREATMENT_CODE]
+    adjustment: {type: ADJUSTMENT_TYPE, old: ADJ_OLD_VALUE, new: ADJ_NEW_VALUE}
+    now: {table: INT_TRANSACTION_DETAIL, layer: staging}
+    versions:
+      - {table: RAW_TRANSACTION_DETAIL, feed: TRANSACTIONDETAIL, kind: delivery}
+      - {table: RAW_TRANSACTION_DETAIL_UPD, feed: TRANSACTIONDETAILUPD, kind: change}
+  - id: taxlots
+    name: Tax lots
+    pipeline: file-pos
+    key: [TAXLOT_ID]
+    search: [PORTFOLIO_ID, INSTRUMENT_ID]
+    business_date: BUSINESS_DATE
+    measures: [TAXLOT_QTY, QUANTITY_HELD, MARKET_VALUE, INV_COST_LOCAL, INV_COST_BASE, ORIGINAL_COST_LOCAL, ORIGINAL_COST_BASE,
+               CURRENT_FACE_AMOUNT, FAIR_MKT_VALUE_LOCAL, FAIR_MKT_VALUE_BASE, INV_REALIZED_GL_BASE]
+    context: [LOCAL_CURRENCY, TRADE_DATE, ACQUISITION_DATE, TAXLOT_STATUS_CODE]
+    now: {table: INT_TAXLOT, layer: staging}
+    versions:
+      - {table: RAW_TAXLOT, feed: TAXLOTS, kind: delivery}   # no change feed: a lot's later versions are its later deliveries
 # cash waits: no stage 2 balance model is established yet. Add it here when the table and its account and currency
 # columns are confirmed; nothing else changes.
 # restricted: columns never returned, whatever a dataset lists. Names, addresses, tax ids and contact details stay out.
-restricted: [NAME, FIRST_NAME, LAST_NAME, ADDRESS, TAX_ID, SSN, EMAIL, PHONE, DATE_OF_BIRTH]
+# Payment parties, bank details, free text and the people behind a trade are listed from the RAW column inventory.
+restricted: [NAME, FIRST_NAME, LAST_NAME, ADDRESS, TAX_ID, SSN, EMAIL, PHONE, DATE_OF_BIRTH,
+             PAYER_NAME, PAYER_ACCOUNT_NUMBER, PAYER_BANK_ID, PAYER_ADDRESS_LINE_1, PAYER_ADDRESS_LINE_2, PAYER_ADDRESS_LINE_3,
+             PAYER_CITY, PAYER_POLITICAL_SUBDIV, PAYER_POSTAL_CODE, PAYER_COUNTRY, PAY_FOR_NAME, PAY_FOR_DETAILS, EXPLANATION,
+             RECIPIENT_ACCOUNT_NUMBER, PAYMENT_DETAILS, SWIFT_REFERENCE_NUMBER, ORIGINATOR, ORDERING_BANK, SENDING_BANK,
+             INTERMEDIARY_BANK, BENEFICIARY, BENEFICIARY_BANK, NARRATIVE, TRANSACTION_REMARKS, NOTES_TO_TRADER, TRADE_EXPLANATION,
+             JUSTIFICATION, AWRG_WARNING_TXT, SUBMITTED_BY_USER, CUSTODIAN_ACCOUNT_NUM, CUSTODIAN_ACCOUNT_NUMBER, COMMIT_NOTES,
+             OVERRIDE_FEE_NOTES, TRADING_PARTNER_ACCOUNT_NAME, TRADING_PARTNER_ACCOUNT_NUMBER]
