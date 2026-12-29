@@ -63,25 +63,29 @@ def events_for(dag_id: str, bd: str, src=None, pipeline=None, cache: dict | None
     out: list[dict] = file_events(src, pipeline, bd, cache)
     pid = pipeline.id if pipeline is not None else None
     ifaces = tuple(pipeline.interfaces) if pipeline is not None and pipeline.interfaces else None
-    for v in repo.verdict_history(dag_id, bd, pid):
+    # with a cache, the date's history was read in one go (repo.date_history) and is split per pipeline here
+    bundle = cache.get(("bundle", bd)) if cache is not None else None
+    if bundle is None and cache is not None:
+        bundle = cache[("bundle", bd)] = repo.date_history([bd])[bd]
+    for v in (repo.verdicts_from(bundle, dag_id, pid) if bundle is not None else repo.verdict_history(dag_id, bd, pid)):
         out.append({"at": v["computed_at"], "kind": "verdict", "status": v["status"], "title": f"verdict {v['status']}: {v.get('reason') or ''}".strip(),
                     "detail": {k: v.get(k) for k in ("completeness", "timeliness", "correctness", "closed", "failed_task", "error_code", "held_rows", "failing_checks", "reason")}})
-    for r in repo.recon_history(dag_id, bd, pid, ifaces):
+    for r in (repo.recon_from(bundle, dag_id, pid, ifaces) if bundle is not None else repo.recon_history(dag_id, bd, pid, ifaces)):
         out.append({"at": r["observed_at"], "kind": "counts", "interface": r["interface"], "status": r.get("status"),
                     "title": f"{r['interface']}: {r.get('status') or ''} promised {r.get('promised')} loaded {r.get('loaded')} passed {r.get('passed')} merged {r.get('merged')} landed {r.get('landed')}",
                     "detail": {k: r.get(k) for k in ("status", "promised", "loaded", "staged", "held", "passed", "merged", "landed", "ok")}})
     # what is keyed by the DAG is read once for every pipeline sharing it
-    for c in _cached(cache, ("corrections", dag_id, bd), lambda: repo.corrections(days=4000, dag_id=dag_id, business_date=bd)):
+    for c in ([x for x in bundle["corrections"] if x.get("dag_id") == dag_id] if bundle is not None else repo.corrections(days=4000, dag_id=dag_id, business_date=bd)):
         if ifaces and c.get("file_name") and str(c["file_name"]).upper() not in {i.upper() for i in ifaces}:
             continue    # a shared DAG's correction to another pipeline's file
         out.append({"at": c["detected_at"], "kind": "correction", "subkind": c["kind"], "file_name": c.get("file_name"), "title": c.get("detail") or c["kind"],
                     "detail": {k: c.get(k) for k in ("kind", "file_name", "before_status", "after_status", "before_error_code", "after_error_code", "before_retry", "after_retry", "before_rows", "after_rows", "run_key")}})
-    for run in _cached(cache, ("runs", dag_id, bd), lambda: repo.runs_for(dag_id, 50, bd)):
+    for run in ([x for x in bundle["runs"] if x.get("dag_id") == dag_id][:50] if bundle is not None else repo.runs_for(dag_id, 50, bd)):
         out.append({"at": run.get("started_at") or run.get("received_at"), "kind": "run", "run_key": run.get("run_key"), "status": run.get("state"),
                     "title": f"run {str(run.get('run_id') or '').split('__')[0] or ''} {run.get('state') or ''}".strip(),
                     "detail": {"run_id": run.get("run_id"), "state": run.get("state"), "started_at": _iso(run.get("started_at")), "ended_at": _iso(run.get("ended_at")),
                                "tasks": [{"task_id": t.get("task_id"), "state": t.get("state"), "error_code": t.get("error_code")} for t in run.get("tasks") or [] if t.get("state") in ("failed", "upstream_failed")][:10]}})
-    for n in _cached(cache, ("notes", dag_id), lambda: repo.notes(dag_id)):
+    for n in ([x for x in bundle["notes"] if x.get("dag_id") == dag_id] if bundle is not None else repo.notes(dag_id)):
         if n.get("business_date") == bd:
             out.append({"at": n.get("created_at"), "kind": "note", "title": (n.get("root_cause") or "")[:200], "detail": {"root_cause": n.get("root_cause"), "action": n.get("action"), "author": n.get("author")}})
     out = [e for e in out if isinstance(e.get("at"), datetime)]
@@ -184,7 +188,19 @@ def timelines_range(pipelines, to_bd: str, days: int, src=None, s=None) -> dict:
         guard += 1
     dates.reverse()
     out = []
-    cache: dict = {}    # one registry read per date, one DAG read for the week
+    cache: dict = {}    # the registry read once for the whole span, the DAG once, the store in six queries for all the dates
+    biz = [x["business_date"] for x in dates if x["kind"] == "business"]
+    for bd, bundle in repo.date_history(biz).items():
+        cache[("bundle", bd)] = bundle
+    if biz and src is not None and getattr(getattr(src, "control", None), "registry_between", None):
+        by_date: dict[str, list] = {bd: [] for bd in biz}
+        try:
+            for r in src.control.registry_between(biz[0], biz[-1]):
+                by_date.setdefault(r["business_date"], []).append(r)
+            for bd in biz:
+                cache[("registry", bd)] = by_date.get(bd, [])
+        except Exception:
+            pass    # the per-date read in file_events stands in
     for x in dates:
         if x["kind"] == "business":
             out.append({**timelines(pipelines, x["business_date"], src=src, s=s, cache=cache), "kind": "business"})

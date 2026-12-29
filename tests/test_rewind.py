@@ -70,4 +70,18 @@ def test_a_week_reads_the_registry_once_per_date_and_the_dag_once(client, source
         sources.control.registry, sources.dag_structure = real_reg, real_st
     biz = [d for d in r["dates"] if d["kind"] == "business"]
     dags = {p.dag_id for p in client.app.state.settings.pipelines if p.dag_id}
-    assert len(biz) == 3 and calls["registry"] == 3 and calls["structure"] <= len(dags)
+    assert len(biz) == 3 and calls["registry"] <= 1 and calls["structure"] <= len(dags)
+
+
+def test_the_bundled_history_tells_the_same_story_as_the_queries_per_pipeline(client, sources, observed):
+    """The timelines read a date's history in a handful of queries; what each pipeline gets is what its own queries would give."""
+    from integration360.engine.timeline import timeline, timelines
+    from integration360.store import repo
+    s = client.app.state.settings
+    bundled = {p["pipeline_id"]: p["events"] for p in timelines(s.pipelines, BD, src=sources, s=s)["pipelines"]}
+    for p in s.pipelines:
+        single = timeline(p.dag_id, BD, src=sources, pipeline=p, s=s)["events"]
+        assert bundled[p.id] == single, p.id
+    b = repo.date_history([BD, "2026-12-15"])
+    assert set(b) == {BD, "2026-12-15"} and b[BD]["verdicts"] and b["2026-12-15"]["verdicts"] == []
+    assert all(r["business_date"] == BD for k in ("verdicts", "recon", "runs", "corrections", "notes") for r in b[BD][k])

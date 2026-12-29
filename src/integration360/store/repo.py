@@ -266,6 +266,52 @@ def _own(rows: list[dict], pipeline_id: str | None) -> list[dict]:
     return [r for r in rows if r.get("pipeline_id") == pipeline_id]
 
 
+def _for_pipeline(rows: list[dict], dag_id: str, pipeline_id: str | None) -> list[dict]:
+    """The rows of one pipeline out of a date's rows, by the same rule as _history_where and _own: its DAG, tagged for it or untagged."""
+    mine = [r for r in rows if r.get("dag_id") == dag_id and (not pipeline_id or (r.get("pipeline_id") or None) in (pipeline_id, None))]
+    return _own(mine, pipeline_id)
+
+
+def date_history(dates: list[str]) -> dict[str, dict]:
+    """Everything the timelines need for a set of business dates, read in six queries however many pipelines there are: the
+    verdict and count history, the runs with their tasks, the corrections and the notes. A week across an Oracle store is a
+    handful of round trips instead of hundreds. Split per pipeline with verdicts_from / recon_from."""
+    out = {bd: {"verdicts": [], "recon": [], "runs": [], "corrections": [], "notes": []} for bd in dates}
+    if not dates:
+        return out
+    with db.engine().connect() as c:
+        for r in _rows(c.execute(select(i360_verdict_history).where(i360_verdict_history.c.business_date.in_(dates)).order_by(i360_verdict_history.c.computed_at))):
+            out.setdefault(r["business_date"], out[dates[0]])["verdicts"].append(r)
+        for r in _rows(c.execute(select(i360_recon_history).where(i360_recon_history.c.business_date.in_(dates)).order_by(i360_recon_history.c.observed_at))):
+            out.setdefault(r["business_date"], out[dates[0]])["recon"].append(r)
+        runs = _rows(c.execute(select(i360_run).where(i360_run.c.business_date.in_(dates)).order_by(i360_run.c.received_at.desc())))
+        keys = [r["run_key"] for r in runs]
+        tasks: dict[str, list] = {}
+        for i in range(0, len(keys), 500):
+            for t in _rows(c.execute(select(i360_task).where(i360_task.c.run_key.in_(keys[i:i + 500])).order_by(i360_task.c.started_at))):
+                tasks.setdefault(t["run_key"], []).append(t)
+        for r in runs:
+            r["tasks"] = tasks.get(r["run_key"], [])
+            out.setdefault(r["business_date"], out[dates[0]])["runs"].append(r)
+        for r in _rows(c.execute(select(i360_correction).where(i360_correction.c.business_date.in_(dates)).order_by(i360_correction.c.detected_at.desc()))):
+            out.setdefault(r["business_date"], out[dates[0]])["corrections"].append(r)
+        for r in _rows(c.execute(select(i360_note).where(i360_note.c.business_date.in_(dates)).order_by(i360_note.c.created_at.desc()))):
+            out.setdefault(r["business_date"], out[dates[0]])["notes"].append(r)
+    return out
+
+
+def verdicts_from(bundle: dict, dag_id: str, pipeline_id: str | None = None) -> list[dict]:
+    return _for_pipeline(bundle.get("verdicts") or [], dag_id, pipeline_id)
+
+
+def recon_from(bundle: dict, dag_id: str, pipeline_id: str | None = None, interfaces: tuple[str, ...] | None = None) -> list[dict]:
+    rows = _for_pipeline(bundle.get("recon") or [], dag_id, pipeline_id)
+    if interfaces:
+        want = {i.upper() for i in interfaces}
+        rows = [r for r in rows if str(r.get("interface") or "").upper() in want or not r.get("interface")]
+    return rows
+
+
 def file_states(business_date: str) -> dict[str, dict]:
     with db.engine().connect() as c:
         rows = _rows(c.execute(select(i360_file_state).where(i360_file_state.c.business_date == business_date)))
