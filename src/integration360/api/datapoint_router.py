@@ -55,7 +55,9 @@ def search(request: Request, dataset: str, business_date: str | None = None, lim
     d = rdr.dataset(dataset)
     if d is None:
         raise HTTPException(404, f"dataset {dataset} is not configured")
-    terms = {k.upper(): v for k, v in request.query_params.items() if k.upper() in set(d.key) | set(d.search)}
+    terms = {k.upper(): v for k, v in request.query_params.items() if k.upper() in set(d.key) | set(d.search) and str(v or "").strip()}
+    if not terms:
+        raise HTTPException(400, "give at least one of " + ", ".join(list(d.key) + list(d.search)))
     try:
         user = _user(request)
     except HTTPException as e:

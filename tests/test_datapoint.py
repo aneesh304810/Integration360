@@ -119,6 +119,9 @@ def test_the_routes_are_gated_and_every_lookup_is_written_down_without_the_value
     # standalone: no token, no values, and the refusal is on record
     assert client.get("/integration360/datapoint/versions", params=key).status_code == 403
     assert client.get("/integration360/datapoint/search", params={"dataset": "positions", "ACCOUNT_NUMBER": "ACCT-2048"}).status_code == 403
+    # nothing to search for is a plain 400, before the gate and without an audit line
+    r = client.get("/integration360/datapoint/search", params={"dataset": "positions", "business_date": BD})
+    assert r.status_code == 400 and "ACCOUNT_NUMBER" in r.json()["detail"]
     r = client.get("/integration360/datapoint/versions", params=key, headers={"Authorization": "Bearer t0k"})
     assert r.status_code == 200 and [v["kind"] for v in r.json()["versions"]] == ["original", "correction", "change feed, no difference"] and r.json()["tz"]
     rows = repo.lookups(1)
