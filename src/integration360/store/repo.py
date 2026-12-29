@@ -17,7 +17,15 @@ def _rows(res) -> list[dict]:
     return [dict(r._mapping) for r in res]
 
 
+GENERATION = [0]    # bumped on every write: read caches key on it
+
+
+def generation() -> int:
+    return GENERATION[0]
+
+
 def upsert(table: Table, key: str, row: dict) -> None:
+    GENERATION[0] += 1
     cols = {c.name for c in table.columns}
     clean = {k: v for k, v in row.items() if k in cols}
     with db.engine().begin() as c:

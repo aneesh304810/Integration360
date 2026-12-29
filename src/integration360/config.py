@@ -135,6 +135,7 @@ class Settings:
     observe_every_s: int = 300
     stale_minutes: int = 90
     timezone: str = "America/New_York"
+    oracle_clock: str = "utc"         # "utc" or "local": the clock the hub's registry timestamps are written on (RECEIVED_TS and the rest)
     alert_webhook: str = ""
     gate_system_event: str = "EDB"      # the system event that says the provider finished producing the day (event 2, batch-date flip)
     listener_stall_minutes: int = 20    # a partition with lag and no envelope for this long is stalled
@@ -216,6 +217,9 @@ class Settings:
         # the rules file sets the defaults; an environment variable, when present, wins
         if not env("I360_TIMEZONE") and s.rules.get("timezone"):
             s.timezone = str(s.rules["timezone"])
+        s.oracle_clock = (env("I360_ORACLE_CLOCK") or str((s.rules.get("calendar") or {}).get("oracle_clock") or "utc")).lower()
+        if s.oracle_clock not in ("utc", "local"):
+            s.oracle_clock = "utc"
         th = s.rules.get("thresholds") or {}
         if not env("I360_STALE_MINUTES") and th.get("stale_registry_minutes") is not None:
             s.stale_minutes = int(th["stale_registry_minutes"])
@@ -285,6 +289,15 @@ class Settings:
                 return cand
             cand += timedelta(days=1)
         return None
+
+    def registry_to_utc(self, ts):
+        """A registry timestamp as naive UTC: unchanged when the hub writes UTC, shifted from the local zone when it writes local time."""
+        if ts is None or self.oracle_clock != "local":
+            return ts
+        try:
+            return ts.replace(tzinfo=self.tz).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+        except Exception:
+            return ts
 
     def day_kind(self, business_date: str) -> str:
         """business | weekend | holiday for a date, by the calendar."""

@@ -15,7 +15,7 @@ def _iso(v):
     return v.isoformat(timespec="seconds") if isinstance(v, datetime) else (str(v) if v else None)
 
 
-def file_events(src, pipeline, bd: str, cache: dict | None = None) -> list[dict]:
+def file_events(src, pipeline, bd: str, cache: dict | None = None, s=None) -> list[dict]:
     """The hub's own history of the date's files, from the registry row's timestamps: received, validated or quarantined, loaded,
     archived. These moments exist from the day the hub started, before Integration 360 first looked, so time travel reaches back
     to them with nothing stored here."""
@@ -23,6 +23,7 @@ def file_events(src, pipeline, bd: str, cache: dict | None = None) -> list[dict]
     if src is None or pipeline is None or not getattr(src.control, "available", False):
         return out
     want = {i.upper() for i in (pipeline.interfaces or ())}
+    s = s or settings()
     # the registry is read once per date and shared by every pipeline on it: eleven file pipelines, one query
     if cache is not None:
         if ("registry", bd) not in cache:
@@ -31,6 +32,7 @@ def file_events(src, pipeline, bd: str, cache: dict | None = None) -> list[dict]
     else:
         rows = src.control.registry(bd)
     for r in rows:
+        r = {**r, **{k: s.registry_to_utc(r.get(k)) for k in ("received_ts", "validated_ts", "load_start_ts", "load_end_ts", "archive_ts")}}
         fn = str(r.get("file_name") or "").upper()
         if want and fn not in want:
             continue
@@ -59,8 +61,8 @@ def _cached(cache, key, fn):
     return cache[key]
 
 
-def events_for(dag_id: str, bd: str, src=None, pipeline=None, cache: dict | None = None) -> list[dict]:
-    out: list[dict] = file_events(src, pipeline, bd, cache)
+def events_for(dag_id: str, bd: str, src=None, pipeline=None, cache: dict | None = None, s=None) -> list[dict]:
+    out: list[dict] = file_events(src, pipeline, bd, cache, s)
     pid = pipeline.id if pipeline is not None else None
     ifaces = tuple(pipeline.interfaces) if pipeline is not None and pipeline.interfaces else None
     # with a cache, the date's history was read in one go (repo.date_history) and is split per pipeline here
@@ -169,7 +171,7 @@ def timelines(pipelines, bd: str, as_of: str | None = None, compare: str | None 
                     "events": t["events"], "now": t["now"], "as_of": t["as_of"], "compare": t["compare"], "diff": t["diff"],
                     "expected": t["expected"], "first_seen": t["first_seen"], "last_seen": t["last_seen"]})
     planned = [v for p in out for v in (p["expected"].get("window_from"), p["expected"].get("due")) if v]
-    return {"business_date": bd, "as_of": as_of, "compare": compare, "moments": sorted(moments), "pipelines": out,
+    return {"business_date": bd, "as_of": as_of, "compare": compare, "moments": sorted(moments), "pipelines": out, "tz": s.timezone,
             "day_kind": s.day_kind(bd), "axis": {"from": min(list(moments) + planned) if (moments or planned) else None, "to": max(list(moments) + planned) if (moments or planned) else None}}
 
 
@@ -206,7 +208,7 @@ def timelines_range(pipelines, to_bd: str, days: int, src=None, s=None) -> dict:
             out.append({**timelines(pipelines, x["business_date"], src=src, s=s, cache=cache), "kind": "business"})
         else:
             out.append({"business_date": x["business_date"], "kind": x["kind"], "moments": [], "pipelines": [], "day_kind": x["kind"]})
-    return {"to": to_bd, "days": days, "dates": out}
+    return {"to": to_bd, "days": days, "dates": out, "tz": s.timezone}
 
 
 def calendar(from_bd: str, to_bd: str, s=None) -> dict:
@@ -227,7 +229,7 @@ def calendar(from_bd: str, to_bd: str, s=None) -> dict:
 
 
 def timeline(dag_id: str, bd: str, as_of: str | None = None, compare: str | None = None, src=None, pipeline=None, schedules: dict | None = None, s=None, cache: dict | None = None) -> dict:
-    events = events_for(dag_id, bd, src, pipeline, cache)
+    events = events_for(dag_id, bd, src, pipeline, cache, s)
     now_state = state_at(events, None)
     then = state_at(events, as_of) if as_of else None
     other = state_at(events, compare) if compare else None

@@ -21,13 +21,30 @@ def runs(dag_id: str, limit: int = Query(20, ge=1, le=200), business_date: str |
     return {"dag_id": dag_id, "runs": rs, "verdicts": repo.verdicts(dag_id=dag_id, days=45)}
 
 
+_RECENT: dict = {}    # (route, args) -> (store generation, built at, answer): the Day and Week views re-read nothing on a re-click
+
+
+def _remembered(key, build, ttl: float = 120.0):
+    from ..store import repo as _repo
+    import time
+    gen = _repo.generation()
+    hit = _RECENT.get(key)
+    if hit and hit[0] == gen and time.time() - hit[1] < ttl:
+        return hit[2]
+    out = build()
+    if len(_RECENT) > 64:
+        _RECENT.clear()
+    _RECENT[key] = (gen, time.time(), out)
+    return out
+
+
 @router.get("/timelines")
 def timelines_(request: Request, date: str | None = None, business_date: str | None = None, as_of: str | None = None, compare: str | None = None):
     """Time travel across every pipeline for one business date (see /timeline/{dag_id} for one)."""
     from ..engine.timeline import timelines
     bd = date_param(date or business_date)
     s = conf(request)
-    return timelines(s.pipelines, bd, as_of, compare, src=sources(request), s=s)
+    return _remembered(("timelines", bd, as_of, compare), lambda: timelines(s.pipelines, bd, as_of, compare, src=sources(request), s=s))
 
 
 @router.get("/timelines/range")
@@ -35,7 +52,8 @@ def timelines_range_(request: Request, to: str | None = None, days: int = Query(
     """The week view: the timelines of the last `days` business dates up to `to`, weekends and holidays named in between."""
     from ..engine.timeline import timelines_range
     s = conf(request)
-    return timelines_range(s.pipelines, date_param(to), days, src=sources(request), s=s)
+    bd = date_param(to)
+    return _remembered(("range", bd, days), lambda: timelines_range(s.pipelines, bd, days, src=sources(request), s=s))
 
 
 @router.get("/calendar")

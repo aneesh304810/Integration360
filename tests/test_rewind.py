@@ -85,3 +85,33 @@ def test_the_bundled_history_tells_the_same_story_as_the_queries_per_pipeline(cl
     b = repo.date_history([BD, "2026-12-15"])
     assert set(b) == {BD, "2026-12-15"} and b[BD]["verdicts"] and b["2026-12-15"]["verdicts"] == []
     assert all(r["business_date"] == BD for k in ("verdicts", "recon", "runs", "corrections", "notes") for r in b[BD][k])
+
+
+def test_the_zone_is_named_and_the_registry_clock_is_a_setting(client, sources, observed):
+    """The answers name the zone the screen reads in; a registry written in local time is shifted to UTC when the rules say so."""
+    from datetime import datetime
+    r = client.get("/integration360/timelines", params={"date": BD}).json()
+    assert r["tz"] == client.app.state.settings.timezone
+    assert client.get("/integration360/timelines/range", params={"to": BD, "days": 2}).json()["tz"] == r["tz"]
+    s = client.app.state.settings
+    ts = datetime(2026, 12, 23, 21, 40)
+    assert s.registry_to_utc(ts) == ts, "utc clock: unchanged"
+    was = (s.oracle_clock, s.timezone)
+    s.oracle_clock, s.timezone = "local", "America/New_York"
+    try:
+        assert s.registry_to_utc(ts) == datetime(2026, 12, 24, 2, 40)
+    finally:
+        s.oracle_clock, s.timezone = was
+
+
+def test_a_re_click_is_answered_from_memory_until_the_store_changes(client, sources, observed):
+    from integration360.api import process_router as pr
+    from integration360.store import repo
+    pr._RECENT.clear()
+    a = client.get("/integration360/timelines", params={"date": BD}).json()
+    b = client.get("/integration360/timelines", params={"date": BD}).json()
+    assert a == b and len(pr._RECENT) == 1
+    dag = client.app.state.settings.pipelines[0].dag_id
+    repo.upsert(repo.i360_note, "note_id", {"note_id": "n-rewind-cache", "dag_id": dag, "business_date": BD, "root_cause": "x", "action": "y", "author": "t", "created_at": repo.db.now()})
+    c = client.get("/integration360/timelines", params={"date": BD}).json()
+    assert any(e["kind"] == "note" and e["at"] for p in c["pipelines"] for e in p["events"]), "a write is seen at once"
