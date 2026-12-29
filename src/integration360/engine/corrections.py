@@ -47,7 +47,7 @@ def detect_files(bd: str, registry: list[dict], dag_for, now: datetime | None = 
             kind = "reloaded"
         elif ps in GOOD and cs not in GOOD:
             kind = "regressed"
-        elif ps in BAD and cs in BAD and (cur["retry_count"] > int(prev.get("retry_count") or 0) or cur["error_code"] != prev.get("error_code")):
+        elif ps in BAD and cs in BAD and (cur["retry_count"] > int(prev.get("retry_count") or 0) or str(cur["error_code"] or "") != str(prev.get("error_code") or "")):
             kind = "corrected_file"      # tried again and failed again, possibly for another reason: still a correction attempt
         if not kind:
             continue

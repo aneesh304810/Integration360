@@ -577,3 +577,17 @@ def backfill_dates(dag_id: str | None, dates: list[str]) -> set:
         if dag_id:
             q = q.where(i360_correction.c.dag_id == dag_id)
         return {r[0] for r in c.execute(q)}
+
+
+def purge_empty_corrections() -> int:
+    """Delete file corrections that record no change (same status, same retry, same error code): an earlier comparison treated an
+    empty error code and a missing one as different and wrote one per file per collection. Idempotent."""
+    from sqlalchemy import func
+    t = i360_correction
+    with db.engine().begin() as c:
+        res = c.execute(t.delete().where(t.c.kind == "corrected_file", t.c.before_status == t.c.after_status, t.c.before_retry == t.c.after_retry,
+                                         func.coalesce(t.c.before_error_code, "") == func.coalesce(t.c.after_error_code, "")))
+        n = res.rowcount or 0
+    if n:
+        GENERATION[0] += 1
+    return n

@@ -47,10 +47,11 @@ def _progress_printer(tty: bool):
             elif info.get("written") is None:
                 line(msg)
         elif stage == "pulled_source":
+            why = f" ({info['reason']})" if not info.get("n") and info.get("reason") else ""
             if tty:
-                line(f"\r  {info['source']}: {info['n']} events{' ' * 50}")
+                line(f"\r  {info['source']}: {info['n']} events{why}{' ' * 50}")
             else:
-                line(f"  {info['source']}: {info['n']} events")
+                line(f"  {info['source']}: {info['n']} events{why}")
         elif stage == "pulled":
             line(f"pulled in {info.get('seconds')}s: " + ", ".join(f"{k}={v}" for k, v in info.items() if k != "seconds"))
             state["t1"] = time.monotonic()

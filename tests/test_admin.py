@@ -111,9 +111,14 @@ def test_airflow_metadata_database_reader(env, tmp_path, monkeypatch):
         c.execute(text("INSERT INTO dag_run VALUES ('old_dag','r0','success','2026-11-01 04:00:00','2026-11-01 04:05:00','2026-11-01 04:00:00','2026-11-01 04:05:00',NULL)"))
         c.execute(text("INSERT INTO task_instance VALUES ('swp_taxlots_processing','scheduled__1','discover_work_items',-1,'success',1,'" + T + "','" + T + "',2.0)"))
         c.execute(text("INSERT INTO task_instance VALUES ('swp_taxlots_processing','scheduled__1','process_file',0,'failed',2,'" + T + "','" + T + "',295.0)"))
+    # configured DAG ids that are not the deployed ones: nothing comes back, and the reason names what did run
+    wrong = AirflowDbReader(url, dags=["swp_positions_processing"])
+    assert wrong.pull(datetime(2026, 12, 1)) == []
+    assert "swp_taxlots_processing (1)" in wrong.reason and "configured: swp_positions_processing" in wrong.reason and wrong.seen == {"swp_taxlots_processing": 1}
     rdr = AirflowDbReader(url)
     assert rdr.available and rdr.ping()["ok"] is True
     evs = rdr.pull(datetime(2026, 12, 1))
+    assert rdr.reason == ""
     runs = [x for x in evs if x["kind"] == "run"]
     tasks = [x for x in evs if x["kind"] == "task"]
     assert len(runs) == 1 and runs[0]["business_date"] == "20261216" and runs[0]["state"] == "failed"

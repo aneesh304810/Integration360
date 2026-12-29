@@ -26,6 +26,36 @@ def summarise(runs: list[dict], tasks: list[dict], tests: list[dict]) -> dict:
     return out
 
 
+def _stage(role: str, r: dict | None, by_tasks: dict) -> dict | None:
+    """One stage of the night as a run: its time taken, state, and the tasks that took longest (per file for mapped tasks)."""
+    if not r:
+        return None
+    st, en = r.get("started_at"), r.get("ended_at")
+    dur = (en - st).total_seconds() if isinstance(st, datetime) and isinstance(en, datetime) else None
+    ts = by_tasks.get(r["run_key"], [])
+    failed = [t for t in ts if str(t.get("state")) in ("failed", "up_for_retry")]
+    timed = [t for t in ts if t.get("duration_s") is not None]
+    longest = sorted(timed, key=lambda t: -float(t.get("duration_s") or 0))[:5]
+    return {"role": role, "dag_id": r["dag_id"], "run_key": r["run_key"], "state": r.get("state"), "started_at": st, "ended_at": en, "duration_s": dur,
+            "tasks": len(ts), "failed_task": failed[0].get("task_id") if failed else None,
+            "longest": [{"task_id": t.get("task_id"), "map_index": t.get("map_index"), "duration_s": t.get("duration_s"), "state": t.get("state")} for t in longest]}
+
+
+def stages_for(p, bd: str, ingestion_run: dict | None, run_by: dict, by_tasks: dict) -> list[dict]:
+    """The pipeline's night for the date as stages: the ingestion run that loaded its files, then the transformation run when the
+    pipeline names a separate transformation DAG. Each stage carries its own time taken, so the two frameworks are read apart."""
+    out = []
+    ing = ingestion_run if (ingestion_run and ingestion_run.get("dag_id") == p.dag_id) else run_by.get((p.dag_id, bd))
+    st = _stage("ingestion", ing, by_tasks)
+    if st:
+        out.append(st)
+    if p.transformation_dag_id:
+        tr = _stage("transformation", run_by.get((p.transformation_dag_id, bd)), by_tasks)
+        if tr:
+            out.append(tr)
+    return out
+
+
 def history(runs: list[dict], tasks: list[dict], tests: list[dict], notes: list[dict] | None = None, verdicts: list[dict] | None = None, pipelines=None) -> dict:
     """{dag_id: [{business_date, run_key, state, status, started_at, ended_at, duration_s, failed_task, error_code, failing_checks, check_names,
     warnings, bad_rows, held_rows, note, completeness, timeliness, correctness, closed}]}, newest first. A verdict snapshot, when one exists for the
@@ -94,6 +124,22 @@ def history(runs: list[dict], tasks: list[dict], tests: list[dict], notes: list[
                         "closed": v.get("closed"), "held_rows": v.get("held_rows"), "reason": v.get("reason"),
                         "failed_task": row["failed_task"] or v.get("failed_task"), "error_code": row["error_code"] or v.get("error_code")})
         out.setdefault(key, []).append(row)
+    pmap = {p.id: p for p in (pipelines or [])}
+    for key, rows in out.items():
+        p = pmap.get(key)
+        if not p:
+            continue
+        for row in rows:
+            stages = stages_for(p, row["business_date"], run_by_key.get(row.get("run_key")), run_by, by_tasks)
+            row["stages"] = stages
+            timed = [x["duration_s"] for x in stages if x.get("duration_s") is not None]
+            row["ingestion_s"] = next((x["duration_s"] for x in stages if x["role"] == "ingestion"), None)
+            row["transformation_s"] = next((x["duration_s"] for x in stages if x["role"] == "transformation"), None)
+            if len(timed) > 1:
+                row["duration_s"] = sum(timed)          # the night as a whole: files in, then the marts built
+                row["ended_at"] = max((x["ended_at"] for x in stages if x.get("ended_at")), default=row.get("ended_at"))
+            if row.get("failed_task") is None:
+                row["failed_task"] = next((x["failed_task"] for x in stages if x.get("failed_task")), None)
     for key in out:
         out[key].sort(key=lambda x: x["business_date"], reverse=True)
     # a dag used by exactly one pipeline answers under the dag's name too

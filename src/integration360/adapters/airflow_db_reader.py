@@ -22,6 +22,7 @@ class AirflowDbReader:
     def __init__(self, url: str, dags: list[str] | None = None, rest=None, business_date_key: str = "business_date"):
         self.url, self.dags, self.rest, self.bd_key = (url or "").strip(), dags or [], rest, business_date_key
         self.reason = ""
+        self.seen: dict = {}       # dag_id -> runs in the last pull's window, whether configured or not
         self._engine: Engine | None = None
         self._cols: dict[str, set] = {}
 
@@ -71,7 +72,21 @@ class AirflowDbReader:
                                  {"since": since_naive, **({"dags": tuple(self.dags)} if self.dags else {})}).mappings().all() if not self.dags else \
                        c.execute(text(f"SELECT dag_id, run_id, state, start_date, end_date, {date_col} AS logical_date{conf_col} FROM dag_run WHERE {upd} >= :since ORDER BY {upd}"),
                                  {"since": since_naive}).mappings().all()
+                seen = {}
+                for r in runs:
+                    seen[r["dag_id"]] = seen.get(r["dag_id"], 0) + 1
+                self.seen = seen
                 runs = [r for r in runs if not self.dags or r["dag_id"] in self.dags]
+                if not runs:
+                    # the collect prints this line: the usual cause is pipelines.yml naming DAG ids that are not the deployed ones
+                    if seen:
+                        names = ", ".join(f"{d} ({n})" for d, n in sorted(seen.items(), key=lambda x: -x[1])[:12])
+                        self.reason = (f"no run of a configured DAG since {since_naive:%Y-%m-%d %H:%M}; DAGs with runs in that window: {names}"
+                                       + (f"; configured: {', '.join(self.dags)}" if self.dags else ""))
+                    else:
+                        self.reason = f"no DAG run at all since {since_naive:%Y-%m-%d %H:%M}"
+                else:
+                    self.reason = ""
                 # the task instances of every run in the window in a few queries, not one per run: an ingestion DAG that runs every
                 # 15 minutes has a thousand runs a month
                 from sqlalchemy import bindparam

@@ -51,6 +51,12 @@ def test_shared_dag_keeps_the_pipelines_apart(client, sources, observed, monkeyp
     assert cash["run_key"].startswith("bbh_file_ingestion:") and "04:30:00" in cash["run_key"]       # the run that loaded cash's files
     pos = next(r for r in h["file-pos"] if r["business_date"] == BD)
     assert "04:15:00" in pos["run_key"]        # positions loaded 04:10 to 04:19: the 04:15 run covers more of it than the 04:00 one
+    # the night as stages: the ingestion run that loaded the files, then the transformation run, each with its own time taken
+    roles = [x["role"] for x in pos["stages"]]
+    assert roles == ["ingestion", "transformation"]
+    ing, tr = pos["stages"]
+    assert ing["dag_id"] == "bbh_file_ingestion" and ing["duration_s"] == 65.0 and tr["dag_id"] == "bbh_transformation_dag" and tr["duration_s"] == 480.0
+    assert pos["ingestion_s"] == 65.0 and pos["transformation_s"] == 480.0 and pos["duration_s"] == 545.0
     # /pipelines carries a per-pipeline map with the dag ids the UI needs
     p = client.get("/integration360/pipelines", params={"days": 14}).json()["pipelines"]
     assert p["file-cash"]["dag_id"] == "bbh_file_ingestion" and p["file-cash"]["transformation_dag_id"] == "bbh_transformation_dag" and p["file-cash"]["verdict"]["business_date"] == BD

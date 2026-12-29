@@ -55,3 +55,23 @@ def test_a_second_run_for_the_date_is_a_rerun(client, sources, observed):
                     "end_date": "2026-12-20T15:20:00+00:00", "logical_date": f"{BD}T04:00:00+00:00", "business_date": BD})
     bf = [c for c in observe(sources, [BD], client.app.state.settings, now=datetime(2026, 12, 20, 16, 0))["corrections"] if c["kind"] == "backfill"]
     assert len(bf) == 1 and bf[0]["run_key"].endswith("backfill__2026-12-16T04:00:00+00:00") and bf[0]["detail"].startswith("backfill run 3 for the date, started 2026-12-20")
+
+
+def test_an_unchanged_failure_is_not_a_correction_and_old_empty_ones_are_purged(sources):
+    """A quarantined file seen again with the same error is the same failure; None and "" are the same error code."""
+    from datetime import datetime
+    from integration360.engine.corrections import detect_files
+    from integration360.store import repo
+    bd = "2026-12-10"
+    row = {"business_date": bd, "file_name": "ASSETOPTFIELDS", "status": "QUARANTINED", "error_code": "ZERO_ROWS_NOT_ALLOWED", "retry_count": 0,
+           "file_row_count": 0, "raw_row_count": None, "archive_ts": None}
+    detect_files(bd, [row], lambda fn: "bbh_file_ingestion", now=datetime(2026, 12, 11, 2, 0))
+    again = dict(row, error_code=None)
+    repo.save_file_states([{"dag_id": "bbh_file_ingestion", "business_date": bd, "file_name": "ASSETOPTFIELDS", "status": "QUARANTINED", "error_code": "",
+                            "retry_count": 0, "file_row_count": 0, "raw_row_count": None, "archive_ts": None}])
+    assert detect_files(bd, [again], lambda fn: "bbh_file_ingestion", now=datetime(2026, 12, 12, 2, 0)) == []
+    # what an earlier version wrote for such a non-change is dropped once
+    repo.save_correction({"correction_key": "file:x:1", "kind": "corrected_file", "dag_id": "bbh_file_ingestion", "business_date": bd, "file_name": "ASSETOPTFIELDS",
+                          "before_status": "QUARANTINED", "after_status": "QUARANTINED", "before_error_code": "", "after_error_code": None, "before_retry": 0, "after_retry": 0,
+                          "before_rows": None, "after_rows": None, "run_key": None, "detail": "x", "detected_at": datetime(2026, 12, 12, 2, 0)})
+    assert repo.purge_empty_corrections() == 1 and repo.purge_empty_corrections() == 0

@@ -26,6 +26,12 @@ def collect(src: Sources, dates: list[str] | None = None, since: datetime | None
     import time as _time
     s = s or settings()
     tell = progress or (lambda stage, info: None)
+    try:
+        purged = repo.purge_empty_corrections()
+        if purged:
+            tell("purged", {"corrections": purged})
+    except Exception:  # noqa: BLE001
+        pass
     now = now or datetime.now(timezone.utc)
     dates = sorted(set(dates or business_dates(back=1)))
     since = since or (now - timedelta(days=2))
