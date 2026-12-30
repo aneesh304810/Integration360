@@ -110,7 +110,8 @@ class DatapointReader:
         """The datasets without values: what may be searched and shown, and where versions come from."""
         return [{"id": d.id, "name": d.name, "pipeline": d.pipeline, "key": d.key, "search": d.search,
                  "measures": [m for m in d.measures if m not in self.restricted], "context": [c for c in d.context if c not in self.restricted],
-                 "business_date": d.business_date, "now": {"table": d.now_table, "layer": d.now_layer} if d.now_table else None,
+                 "business_date": d.business_date, "as_of": d.as_of or None, "changed_at": d.changed_at or None,
+                 "now": {"table": d.now_table, "layer": d.now_layer} if d.now_table else None,
                  "versions": [{"table": v.table, "feed": v.feed, "kind": v.kind} for v in d.versions]} for d in self.datasets]
 
     # ------------------------------------------------------------------ queries

@@ -35,6 +35,13 @@ def _reader(env, with_change=True):
     return DatapointReader(fake, fake, "", "", "", s.datasets, restricted=s.restricted_columns), fake
 
 
+def test_describe_names_the_as_of_and_changed_at_columns(env):
+    rdr, _ = _reader(env)
+    pos = next(x for x in rdr.describe() if x["id"] == "positions")
+    assert pos["as_of"] == "AS_OF_DATE" and pos["changed_at"] == "POSITION_CHANGED_AS_OF_DATE"
+    assert next(x for x in rdr.describe() if x["id"] == "transactions")["as_of"] is None
+
+
 def test_the_datasets_file_is_read_and_restricted_columns_never_come_back(env):
     from integration360.config import settings
     s = settings()
