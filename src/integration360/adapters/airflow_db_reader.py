@@ -30,9 +30,15 @@ class AirflowDbReader:
     def available(self) -> bool:
         return bool(self.url)
 
+    CONNECT_TIMEOUT_S = 5       # an unreachable host answers in seconds, not minutes: a screen waits on this
+
     def engine(self) -> Engine:
         if self._engine is None:
-            self._engine = create_engine(self.url, pool_pre_ping=True, future=True)
+            kw: dict = {"pool_pre_ping": True, "future": True}
+            u = self.url.lower()
+            if u.startswith(("postgresql", "mysql", "mariadb")):
+                kw["connect_args"] = {"connect_timeout": self.CONNECT_TIMEOUT_S}
+            self._engine = create_engine(self.url, **kw)
         return self._engine
 
     def _columns(self, table: str) -> set:

@@ -5,10 +5,15 @@ what people wrote. Replaying them up to a moment gives the date as it looked the
 changed in between."""
 from __future__ import annotations
 
+import logging
+import time
 from datetime import datetime
 
 from ..config import settings
 from ..store import repo
+
+log = logging.getLogger("integration360.timeline")
+SLOW_S = 5.0
 
 
 def _iso(v):
@@ -229,12 +234,22 @@ def calendar(from_bd: str, to_bd: str, s=None) -> dict:
 
 
 def timeline(dag_id: str, bd: str, as_of: str | None = None, compare: str | None = None, src=None, pipeline=None, schedules: dict | None = None, s=None, cache: dict | None = None) -> dict:
+    timing: dict = {}
+    t0 = time.monotonic()
     events = events_for(dag_id, bd, src, pipeline, cache, s)
+    timing["events_s"] = round(time.monotonic() - t0, 3)
     now_state = state_at(events, None)
     then = state_at(events, as_of) if as_of else None
     other = state_at(events, compare) if compare else None
+    t1 = time.monotonic()
+    exp = expected(pipeline, bd, src, schedules, s) if pipeline is not None else {"window_from": None, "ingestion_at": None, "schedule": "", "due": None, "live": True}
+    timing["expected_s"] = round(time.monotonic() - t1, 3)
+    timing["total_s"] = round(time.monotonic() - t0, 3)
+    if timing["total_s"] >= SLOW_S:
+        slow = "the deployed DAG's schedule (the Airflow metadata database)" if timing["expected_s"] >= timing["events_s"] else "the date's events (the hub registry and the store)"
+        log.warning("timeline slow: %s %s took %.1fs; slowest part: %s (events %.1fs, expected %.1fs)", dag_id, bd, timing["total_s"], slow, timing["events_s"], timing["expected_s"])
     return {"dag_id": dag_id, "business_date": bd, "events": events, "moments": [e["at"] for e in events], "now": now_state, "as_of": then,
-            "expected": expected(pipeline, bd, src, schedules, s) if pipeline is not None else {"window_from": None, "ingestion_at": None, "schedule": "", "due": None, "live": True},
+            "expected": exp, "timing": timing,
             "file_moments": sum(1 for e in events if e["kind"] == "file"),
             "compare": other, "diff": (diff(other if other else then, now_state) if (then or other) else None) if not (then and other) else diff(other, then),
             "first_seen": events[0]["at"] if events else None, "last_seen": events[-1]["at"] if events else None}
