@@ -70,7 +70,9 @@ def test_versions_are_the_original_delivery_then_each_change_feed_row_with_what_
     # the delivery table is read on the date; the change feed from the date on; the registry once for the files behind the rows
     sqls = [q for q, _ in fake.calls]
     assert any("RAW_EOD_POSITIONS" in q and ") = TO_DATE(:bd" in q for q in sqls)
-    assert any("RAW_EOD_CHANGED_POSITION" in q and ") >= TO_DATE(:bd" in q for q in sqls)
+    # a position key recurs every day, so a change row is a version of this date only when it is a position AS OF this date
+    assert any("RAW_EOD_CHANGED_POSITION" in q and "REGEXP_REPLACE(TO_CHAR(AS_OF_DATE)" in q and "= :bd8" in q and "TO_DATE(:bd" not in q for q in sqls)
+    assert any(b.get("bd8") == "20261216" for _, b in fake.calls)
     assert sum("FROM FILE_REGISTRY " in q for q in sqls) == 1
     # a key is compared as text, so a NUMBER column and a VARCHAR column take the same path; the key values are bound, never inlined
     assert all("2048" not in q for q in sqls) and any(b.get("k_taxlot_portfolio_id") == "2048" for _, b in fake.calls)
@@ -182,3 +184,103 @@ def test_a_change_file_that_states_its_own_adjustment_is_a_correction_even_when_
     # the adjustment columns were selected from both tables, and nothing restricted was
     sqls = [q for q, _ in fake.calls if "RAW_TRANSACTION_HEADER" in q]
     assert all("ADJ_NEW_VALUE" in q and "NARRATIVE" not in q and "BENEFICIARY" not in q for q in sqls)
+
+
+OTHER_DAY = {**CHANGE, "QUANTITY_HELD": "-452379.49", "SETTLED_QTY": "-452379.49", "AS_OF_DATE": "20261123", "POSITION_CHANGED_AS_OF_DATE": "20261203",
+             "BUSINESS_DATE": datetime(2026, 12, 4), "FILE_REGISTRY_ID": 816, "FILE_ROW_NUMBER": 34}
+
+
+def test_a_change_row_that_is_a_position_of_another_day_is_not_a_version_of_this_date(env):
+    """The laptop case: the change feed re-sends the key with AS_OF_DATE 23 Nov in a file of 4 Dec. It is not a correction of the
+    4 Nov position and must not be shown as one. The SQL asks by as-of date; a source that answers with every row is filtered too."""
+    from integration360.adapters import FakeSource
+    from integration360.adapters.datapoint_reader import DatapointReader
+    from integration360.config import settings
+    s = settings()
+    reg = REG + [{"FILE_REGISTRY_ID": 816, "FILE_NAME": "EODCHANGEDPOSITIONS", "SRC_FILE_NAME": "GWP_Out_EodChangedPositions_20261204.out", "BUSINESS_DATE": datetime(2026, 12, 4),
+                  "STATUS": "ARCHIVED", "LOAD_END_TS": datetime(2026, 12, 17, 21, 0), "ARCHIVE_TS": datetime(2026, 12, 17, 21, 1), "RETRY_COUNT": 0}]
+    fake = FakeSource({"RAW_EOD_POSITIONS": [ORIG], "RAW_EOD_CHANGED_POSITION": [CHANGE, RESEND, OTHER_DAY], "FILE_REGISTRY": reg, "INT_EOD_POSITIONS": [NOW]})
+    rdr = DatapointReader(fake, fake, "", "", "", s.datasets)
+    d = rdr.dataset("positions")
+    assert d.as_of == "AS_OF_DATE" and d.changed_at == "POSITION_CHANGED_AS_OF_DATE"
+    out = rdr.versions(d, {"TAXLOT_PORTFOLIO_ID": "2048", "TRD_INSTRUMENT_ID": "7711"}, BD)
+    assert [x["kind"] for x in out["versions"]] == ["original", "correction", "change feed, no difference"] and out["as_of"] == "AS_OF_DATE"
+    assert all(x["as_of"] in (None, BD) for x in out["versions"]) and out["versions"][1]["changed_on"] is None
+    # the change-only column is read from the change table and never asked of the delivery table
+    sqls = [q for q, _ in fake.calls]
+    assert any("RAW_EOD_CHANGED_POSITION" in q and "POSITION_CHANGED_AS_OF_DATE" in q for q in sqls)
+    assert not any("RAW_EOD_POSITIONS" in q and "POSITION_CHANGED_AS_OF_DATE" in q for q in sqls)
+
+
+def test_history_lists_every_date_the_key_was_seen_with_corrections_and_now(env):
+    """Across dates: the 16th delivered and corrected (two change rows, one moved a value); the 23rd known only from a change
+    row of another file; stage 2 agrees on the 16th."""
+    from integration360.adapters import FakeSource
+    from integration360.adapters.datapoint_reader import DatapointReader
+    from integration360.config import settings
+    s = settings()
+    reg = REG + [{"FILE_REGISTRY_ID": 816, "FILE_NAME": "EODCHANGEDPOSITIONS", "SRC_FILE_NAME": "GWP_Out_EodChangedPositions_20261204.out", "BUSINESS_DATE": datetime(2026, 12, 4),
+                  "STATUS": "ARCHIVED", "LOAD_END_TS": datetime(2026, 12, 17, 21, 0), "ARCHIVE_TS": datetime(2026, 12, 17, 21, 1), "RETRY_COUNT": 0}]
+    fake = FakeSource({"RAW_EOD_POSITIONS": [ORIG], "RAW_EOD_CHANGED_POSITION": [CHANGE, RESEND, OTHER_DAY], "FILE_REGISTRY": reg, "INT_EOD_POSITIONS": [NOW]})
+    rdr = DatapointReader(fake, fake, "", "", "", s.datasets)
+    h = rdr.history(rdr.dataset("positions"), {"TAXLOT_PORTFOLIO_ID": "2048", "TRD_INSTRUMENT_ID": "7711"})
+    dates = {x["business_date"]: x for x in h["dates"]}
+    assert [x["business_date"] for x in h["dates"]] == [BD, "2026-11-23"]
+    d16 = dates[BD]
+    assert d16["delivered"] and d16["versions"] == 3 and d16["changes"] == 2 and d16["corrections"] == 1
+    assert d16["original"]["QUANTITY_HELD"] == 1000 and d16["latest"]["QUANTITY_HELD"] == 100 and d16["now"]["QUANTITY_HELD"] == 100 and d16["now_differs"] is False
+    assert d16["latest_known_at"] == "2026-12-21T02:18:00" and d16["files"][0] == "GWP_Out_EodPositions_20261216.out"
+    d23 = dates["2026-11-23"]
+    assert d23["delivered"] is False and d23["versions"] == 1 and d23["corrections"] == 0 and d23["latest"]["QUANTITY_HELD"] == -452379.49 and d23["now"] is None
+    assert h["summary"] == {"dates": 2, "corrected": 1, "now_differs": 0, "first": "2026-11-23", "last": BD} and h["measures"][0] == "QUANTITY_HELD"
+    # the search across dates groups by key and says when the key was first and last seen
+    rows = rdr.search(rdr.dataset("positions"), {"ACCOUNT_NUMBER": "ACCT-2048"}, None)
+    q, _ = fake.calls[-1]
+    assert "GROUP BY" in q and "MAX(BUSINESS_DATE) AS LAST_SEEN" in q and "COUNT(DISTINCT TRUNC(BUSINESS_DATE)) AS DATES_SEEN" in q
+    assert rows[0]["TAXLOT_PORTFOLIO_ID"] == 2048 and "first_seen" in rows[0]
+
+
+def test_changed_on_a_date_lists_the_records_a_change_file_moved_against_what_the_hub_held_before(env):
+    """The files of the 19th: one change row for the key; against the 16th's delivery it moved three columns. Re-sends that
+    move nothing are counted, not listed."""
+    from integration360.adapters import FakeSource
+    from integration360.adapters.datapoint_reader import DatapointReader
+    from integration360.config import settings
+    s = settings()
+    fake = FakeSource({"RAW_EOD_POSITIONS": [ORIG], "RAW_EOD_CHANGED_POSITION": [CHANGE, RESEND], "FILE_REGISTRY": REG, "INT_EOD_POSITIONS": [NOW]})
+    rdr = DatapointReader(fake, fake, "", "", "", s.datasets)
+    d = rdr.dataset("positions")
+    out = rdr.changed(d, "2026-12-19")
+    assert out["scope"] == "delivered" and out["counts"]["read"] == 1 and out["counts"]["changed"] == 1 and out["counts"]["unchanged"] == 0
+    r = out["rows"][0]
+    assert r["key"] == {"TAXLOT_PORTFOLIO_ID": "2048", "TRD_INSTRUMENT_ID": "7711"} and r["record_date"] == BD and r["file_date"] == "2026-12-19"
+    assert [c["column"] for c in r["changes"]] == ["QUANTITY_HELD", "SETTLED_QTY", "MARKET_VALUE_IN_ASSET_CURRENCY", "VALUATION_CLEAN_MARKET_VALUE"] and r["changes"][0] == {"column": "QUANTITY_HELD", "from": 1000, "to": 100}
+    assert r["file"]["name"] == "GWP_Out_EodChangedPositions_20261219.out" and r["prior"] == {"kind": "delivery", "file_date": BD} and r["known_at"] == "2026-12-20T02:20:00"
+    # the 20th re-sends the same values: nothing listed, one counted as unchanged, the prior being the 19th's change row
+    out2 = rdr.changed(d, "2026-12-20")
+    assert out2["counts"] == {"read": 1, "changed": 0, "unchanged": 1, "records": 1, "truncated": False}
+    # the records OF the 16th that any later file corrected
+    out3 = rdr.changed(d, BD, scope="record")
+    assert out3["scope"] == "record" and out3["counts"]["changed"] == 1 and out3["rows"][0]["record_date"] == BD
+    # the prior lookup binds the keys, never inlines them
+    assert all("2048" not in q for q, _ in fake.calls)
+
+
+def test_history_and_changed_routes_are_gated_and_written_down(client, env, monkeypatch):
+    from integration360.adapters import FakeSource
+    from integration360.adapters.datapoint_reader import DatapointReader
+    from integration360.config import settings
+    from integration360.store import repo
+    s = settings()
+    fake = FakeSource({"RAW_EOD_POSITIONS": [ORIG], "RAW_EOD_CHANGED_POSITION": [CHANGE, RESEND], "FILE_REGISTRY": REG, "INT_EOD_POSITIONS": [NOW]})
+    client.app.state.sources.datapoint = DatapointReader(fake, fake, "", "", "", s.datasets)
+    monkeypatch.setenv("I360_ADMIN_TOKEN", "t0k")
+    s.admin_token = "t0k"
+    k = "TAXLOT_PORTFOLIO_ID=2048&TRD_INSTRUMENT_ID=7711"
+    assert client.get(f"/integration360/datapoint/history?dataset=positions&{k}").status_code == 403
+    r = client.get(f"/integration360/datapoint/history?dataset=positions&{k}", headers={"Authorization": "Bearer t0k"})
+    assert r.status_code == 200 and r.json()["dates"][0]["business_date"] == BD and r.json()["tz"]
+    r = client.get("/integration360/datapoint/changed?dataset=positions&business_date=2026-12-19", headers={"Authorization": "Bearer t0k"})
+    assert r.status_code == 200 and r.json()["counts"]["changed"] == 1
+    kinds = [(x["business_key"], x["decision"]) for x in repo.lookups(1)]
+    assert ("TAXLOT_PORTFOLIO_ID=2048;TRD_INSTRUMENT_ID=7711", "denied") in kinds and ("changed:delivered", "allowed") in kinds

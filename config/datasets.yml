@@ -14,6 +14,9 @@ datasets:
     measures: [QUANTITY_HELD, SETTLED_QTY, ASSET_PRICE, MARKET_VALUE_IN_ASSET_CURRENCY, VALUATION_CLEAN_MARKET_VALUE,
                TRADED_BOOK_COST_LOCAL, TRADED_BOOK_COST_BASE, VALUATION_COST, VALUATION_ACCRUED_INTEREST]
     context: [ASSET_CURRENCY, AS_OF_DATE]   # shown beside the measures, never compared
+    as_of: AS_OF_DATE                       # a position key recurs every day: a change row is a version of the business date only
+                                            # when it is a position AS OF that date (text, YYYYMMDD or ISO), whatever file carried it
+    changed_at: POSITION_CHANGED_AS_OF_DATE # the change file's own statement of when the position changed (change table only)
     now: {table: INT_EOD_POSITIONS, layer: staging}
     versions:
       - {table: RAW_EOD_POSITIONS, feed: EOD_POSITIONS, kind: delivery}             # the business date's own file

@@ -105,6 +105,63 @@ def versions(request: Request, dataset: str, business_date: str):
     return out
 
 
+@router.get("/datapoint/history")
+def history(request: Request, dataset: str, limit: int = 120):
+    """One key across every business date the hub holds it on: delivered, corrected, the values then and now. The frame
+    for picking a date; the versions call tells one date's story. Gated and written down like the values."""
+    rdr = _reader(request)
+    d = rdr.dataset(dataset)
+    if d is None:
+        raise HTTPException(404, f"dataset {dataset} is not configured")
+    key = {c: request.query_params.get(c) or request.query_params.get(c.lower()) for c in d.key}
+    key_text = ";".join(f"{c}={key.get(c) or ''}" for c in d.key)
+    try:
+        user = _user(request)
+    except HTTPException as e:
+        repo.record_lookup("anonymous", dataset, None, key_text, "", None, "denied", _client(request))
+        raise e
+    if not rdr.available:
+        repo.record_lookup(user, dataset, None, key_text, "", None, "unavailable", _client(request))
+        raise HTTPException(503, rdr.reason or "the hub does not answer")
+    try:
+        out = rdr.history(d, key, limit)
+    except DatapointError as e:
+        repo.record_lookup(user, dataset, None, key_text, "", None, "unavailable", _client(request))
+        raise HTTPException(502, str(e)) from e
+    tables = ",".join(s["table"] for s in out["sources"])
+    repo.record_lookup(user, dataset, None, key_text, tables, len(out["dates"]), "allowed", _client(request))
+    out["tz"] = settings().timezone
+    return out
+
+
+@router.get("/datapoint/changed")
+def changed(request: Request, dataset: str, business_date: str, scope: str = "delivered", limit: int = 200):
+    """The records a change file moved: scope delivered, the change files of the business date against what the hub held
+    before; scope record, the records of the business date that later files corrected. Gated and written down."""
+    rdr = _reader(request)
+    d = rdr.dataset(dataset)
+    if d is None:
+        raise HTTPException(404, f"dataset {dataset} is not configured")
+    what = f"changed:{scope}"
+    try:
+        user = _user(request)
+    except HTTPException as e:
+        repo.record_lookup("anonymous", dataset, business_date, what, "", None, "denied", _client(request))
+        raise e
+    if not rdr.available:
+        repo.record_lookup(user, dataset, business_date, what, "", None, "unavailable", _client(request))
+        raise HTTPException(503, rdr.reason or "the hub does not answer")
+    try:
+        out = rdr.changed(d, business_date, scope, limit)
+    except DatapointError as e:
+        repo.record_lookup(user, dataset, business_date, what, "", None, "unavailable", _client(request))
+        raise HTTPException(502, str(e)) from e
+    tables = ",".join(s["table"] for s in out["sources"])
+    repo.record_lookup(user, dataset, business_date, what, tables, len(out["rows"]), "allowed", _client(request))
+    out["tz"] = settings().timezone
+    return out
+
+
 @router.get("/datapoint/lookups")
 def lookups(request: Request, days: int = 31, user_id: str | None = None):
     """The audit: who looked at which key, when, and whether it was allowed. Gated like the values."""

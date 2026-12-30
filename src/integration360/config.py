@@ -117,11 +117,16 @@ class Dataset:
     now_layer: str = "staging"
     versions: list = field(default_factory=list)
     adjustment: dict = field(default_factory=dict)   # {type, old, new}: columns where a change file states what it corrected
+    as_of: str = ""        # the column naming the date a row is a record of; when set, a change row is a version of a business
+                           # date only when its as-of date is that date (a key that recurs every day, such as a position)
+    changed_at: str = ""   # change-table column saying when the source made the change (shown, never compared)
 
     @property
     def columns(self) -> list:
         seen, out = set(), []
-        for c in list(self.key) + list(self.search) + list(self.measures) + list(self.context) + [self.adjustment[k] for k in ("type", "old", "new") if self.adjustment.get(k)]:
+        for c in list(self.key) + list(self.search) + list(self.measures) + list(self.context) + [self.adjustment[k] for k in ("type", "old", "new") if self.adjustment.get(k)] + [self.as_of]:
+            if not c:
+                continue
             if c not in seen:
                 seen.add(c); out.append(c)
         return out
@@ -379,13 +384,16 @@ def load_datasets(path: str) -> tuple[list[Dataset], list[str]]:
             vers = [DatasetSource(table=str(v["table"]).upper(), feed=str(v.get("feed") or ""), kind=str(v.get("kind") or "delivery").lower())
                     for v in row.get("versions") or []]
             adj = {k: str(v).upper() for k, v in (row.get("adjustment") or {}).items() if k in ("type", "old", "new") and v}
-            names = key + srch + meas + ctx + list(adj.values()) + [str(now.get("table") or "X"), str(row.get("business_date") or "BUSINESS_DATE")] + [v.table for v in vers]
+            as_of = str(row.get("as_of") or "").upper()
+            changed_at = str(row.get("changed_at") or "").upper()
+            names = key + srch + meas + ctx + list(adj.values()) + [str(now.get("table") or "X"), str(row.get("business_date") or "BUSINESS_DATE")] + [v.table for v in vers] + [c for c in (as_of, changed_at) if c]
             if not key or bad(names):
                 logging.getLogger("integration360").warning("dataset %s skipped: bad identifiers %s", row.get("id"), bad(names) or "no key")
                 continue
             out.append(Dataset(id=str(row["id"]), name=str(row.get("name") or row["id"]), key=key, search=srch, measures=meas, context=ctx,
                                business_date=str(row.get("business_date") or "BUSINESS_DATE").upper(), pipeline=str(row.get("pipeline") or ""),
-                               now_table=str(now.get("table") or "").upper(), now_layer=str(now.get("layer") or "staging").lower(), versions=vers, adjustment=adj))
+                               now_table=str(now.get("table") or "").upper(), now_layer=str(now.get("layer") or "staging").lower(), versions=vers, adjustment=adj,
+                               as_of=as_of, changed_at=changed_at))
         except (KeyError, TypeError, AttributeError) as e:
             logging.getLogger("integration360").warning("dataset %s skipped: %s", row.get("id") if isinstance(row, dict) else row, e)
     restricted = [str(c).upper() for c in doc.get("restricted") or []]
