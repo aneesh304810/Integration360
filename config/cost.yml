@@ -1,0 +1,18 @@
+# The cost meter: what a business date costs to run on the hub, and what the same minutes would cost on Databricks.
+# Every number here is an input to set from the platform's chargeback and the cloud price list; the defaults are
+# placeholders so the meter runs before anyone has filled them in. Integration 360 multiplies: it never guesses a rate.
+currency: USD
+
+hub:                           # what the bank pays per unit on the stack it runs
+  worker_minute: 0.012         # one Airflow worker pod minute on OpenShift (2 vCPU, 4 GiB): the platform's chargeback rate
+  oracle_minute: 0.0           # Oracle is licensed and paid regardless; set a rate only if the DBA bills by CPU time
+  per_run: 0.0                 # a fixed cost per DAG run, if the platform charges one
+  platform_per_day: 0.0        # the share of Airflow, OpenShift and Splunk attributed to the hub per day, if any
+
+databricks:                    # the comparison: the same task minutes on a jobs cluster
+  dbu_per_hour: 2.0            # DBUs an hour for a small job cluster
+  dbu_price: 0.15              # price of one DBU on jobs compute
+  vm_per_hour: 0.40            # the cloud VM behind that cluster, per hour
+  startup_minutes: 3           # cluster start per run, billed
+  efficiency: 1.0              # 1.0 = the same minutes; 0.7 if the work is expected to run faster there
+  platform_per_day: 0.0        # workspace, Unity Catalog and storage attributed per day, if any
