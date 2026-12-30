@@ -37,6 +37,20 @@ def run_for_files(runs: list[dict], dag_id: str, business_date: str, registry: l
     return latest_run(runs, dag_id, business_date)
 
 
+def run_named(runs: list[dict], run_id, dag_id: str | None = None) -> dict | None:
+    """The run DATE_CONTROL names for the date (INGESTION_DAG_RUN_ID, TRANSFORMATION_DAG_RUN_ID): the hub's own statement of
+    which run worked the date, so it wins over any guess from timestamps. The dag id narrows when several DAGs share a run id."""
+    rid = str(run_id or "").strip()
+    if not rid:
+        return None
+    cands = [r for r in runs if str(r.get("run_id") or "") == rid or str(r.get("run_key") or "").endswith(":" + rid)]
+    if dag_id:
+        cands = [r for r in cands if r.get("dag_id") == dag_id] or cands
+    if not cands:
+        return None
+    return sorted(cands, key=lambda r: (r.get("received_at") or datetime.min, r.get("started_at") or datetime.min))[-1]
+
+
 def _date_of(r: dict) -> str | None:
     st = r.get("started_at")
     return st.date().isoformat() if isinstance(st, datetime) else None
@@ -51,9 +65,12 @@ def correlate(p: Pipeline, business_date: str, *, runs: list[dict], tasks: list[
     reg = [r for r in (registry or []) if p.channel == "file" and str(r.get("file_name") or "").upper() in {i.upper() for i in p.interfaces}]
     dags = {d for d in (p.dag_id, p.transformation_dag_id) if d}
     airflow_runs = [r for r in runs if r.get("source") != "dbt"]
-    run = run_for_files(airflow_runs, p.dag_id, business_date, reg) if p.channel == "file" else latest_run(airflow_runs, p.dag_id, business_date)
+    # DATE_CONTROL names the date's runs; when it does, that is the answer. Otherwise the files' load timestamps, then the date.
+    dc = ((gate or {}).get("date_control_detail") or {})
+    run = (run_named(airflow_runs, dc.get("ingestion_run_id"), p.dag_id)
+           or (run_for_files(airflow_runs, p.dag_id, business_date, reg) if p.channel == "file" else latest_run(airflow_runs, p.dag_id, business_date)))
     tdag = p.transformation_dag_id or p.dag_id
-    trun = latest_run(airflow_runs, tdag, business_date) if tdag != p.dag_id else None
+    trun = (run_named(airflow_runs, dc.get("transformation_run_id"), tdag) or latest_run(airflow_runs, tdag, business_date)) if tdag != p.dag_id else None
     dbt_pool = dbt_runs if dbt_runs is not None else [r for r in runs if r.get("source") == "dbt"]
     dbt = latest_run(dbt_pool, tdag, business_date) or (latest_run(dbt_pool, p.dag_id, business_date) if tdag != p.dag_id else None)
     run_keys = {r["run_key"] for r in (run, trun, dbt) if r}

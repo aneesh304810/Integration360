@@ -88,3 +88,25 @@ def test_time_travel_keeps_the_pipelines_on_a_shared_dag_apart(client, sources, 
     n = len(repo.verdict_history("bbh_file_ingestion", BD, "file-pos"))
     observe(sources, [BD], s, now=datetime(2026, 12, 17, 13, 0))
     assert len(repo.verdict_history("bbh_file_ingestion", BD, "file-pos")) == n
+
+
+def test_date_control_run_ids_pin_the_runs_before_any_timestamp_guess():
+    """DATE_CONTROL carries INGESTION_DAG_RUN_ID and TRANSFORMATION_DAG_RUN_ID: the hub's own statement of which run worked the
+    date. When it names them, they win over the load-timestamp match; when it does not, the match stands."""
+    from integration360.config import settings
+    from integration360.services.correlation import correlate, run_named
+    runs = _runs("bbh_file_ingestion", [(datetime(2026, 12, 17, 4, 0), datetime(2026, 12, 17, 4, 1)), (datetime(2026, 12, 17, 4, 15), datetime(2026, 12, 17, 4, 16)),
+                                        (datetime(2026, 12, 17, 4, 30), datetime(2026, 12, 17, 4, 32))])
+    runs += [{"run_key": "bbh_transformation_dag:manual__t1", "dag_id": "bbh_transformation_dag", "run_id": "manual__t1", "state": "success", "source": "airflow",
+              "business_date": "2026-12-10", "started_at": datetime(2026, 12, 17, 5, 0), "ended_at": datetime(2026, 12, 17, 5, 8), "received_at": datetime(2026, 12, 17, 5, 8)}]
+    reg = [{"file_name": "EOD_POSITIONS", "load_start_ts": datetime(2026, 12, 17, 4, 30, 40), "load_end_ts": datetime(2026, 12, 17, 4, 31, 10), "archive_ts": datetime(2026, 12, 17, 4, 31, 12)}]
+    p = dataclasses.replace(next(x for x in settings().pipelines if x.id == "file-pos"), dag_id="bbh_file_ingestion", transformation_dag_id="bbh_transformation_dag")
+    assert run_named(runs, "scheduled__1", "bbh_file_ingestion")["run_id"] == "scheduled__1" and run_named(runs, "", "x") is None and run_named(runs, "nope", "x") is None
+    # the timestamps say the third run loaded the file; DATE_CONTROL says the second worked the date, and the transformation run it names
+    # carries another business date in its own conf: both are taken as the hub states them
+    gate = {"date_control_detail": {"status": "COMPLETE", "ingestion_run_id": "scheduled__1", "transformation_run_id": "manual__t1"}}
+    ctx = correlate(p, BD, runs=runs, tasks=[], tests=[], registry=reg, gate=gate)
+    assert ctx["run"]["run_id"] == "scheduled__1" and ctx["transformation_run"]["run_id"] == "manual__t1"
+    # without DATE_CONTROL the load timestamps decide, and the transformation run is the one that names the date (none here)
+    ctx = correlate(p, BD, runs=runs, tasks=[], tests=[], registry=reg, gate={"date_control_detail": None})
+    assert ctx["run"]["run_id"] == "scheduled__2" and ctx["transformation_run"] is None

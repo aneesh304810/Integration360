@@ -41,7 +41,20 @@ def _stage(role: str, r: dict | None, by_tasks: dict) -> dict | None:
             "longest": [{"task_id": t.get("task_id"), "map_index": t.get("map_index"), "duration_s": t.get("duration_s"), "state": t.get("state")} for t in longest]}
 
 
-def stages_for(p, bd: str, ingestion_run: dict | None, run_by: dict, by_tasks: dict) -> list[dict]:
+def _detail(v) -> dict:
+    """The verdict's detail as a dict, whichever form the store handed back."""
+    if not v:
+        return {}
+    d = v.get("detail") if isinstance(v.get("detail"), dict) else (v.get("detail_json") if isinstance(v.get("detail_json"), dict) else None)
+    if d is None and isinstance(v.get("detail_json"), str):
+        try:
+            d = json.loads(v["detail_json"])
+        except ValueError:
+            d = None
+    return d or {}
+
+
+def stages_for(p, bd: str, ingestion_run: dict | None, run_by: dict, by_tasks: dict, transformation_run: dict | None = None) -> list[dict]:
     """The pipeline's night for the date as stages: the ingestion run that loaded its files, then the transformation run when the
     pipeline names a separate transformation DAG. Each stage carries its own time taken, so the two frameworks are read apart."""
     out = []
@@ -50,7 +63,7 @@ def stages_for(p, bd: str, ingestion_run: dict | None, run_by: dict, by_tasks: d
     if st:
         out.append(st)
     if p.transformation_dag_id:
-        tr = _stage("transformation", run_by.get((p.transformation_dag_id, bd)), by_tasks)
+        tr = _stage("transformation", transformation_run or run_by.get((p.transformation_dag_id, bd)), by_tasks)
         if tr:
             out.append(tr)
     return out
@@ -94,13 +107,8 @@ def history(runs: list[dict], tasks: list[dict], tests: list[dict], notes: list[
         v = vmap.get((key, bd))
         dag = dag_of.get(key, key)
         if r is None and v is not None:
-            d = v.get("detail") if isinstance(v.get("detail"), dict) else (v.get("detail_json") if isinstance(v.get("detail_json"), dict) else None)
-            if d is None and isinstance(v.get("detail_json"), str):
-                try:
-                    d = json.loads(v["detail_json"])
-                except ValueError:
-                    d = None
-            r = run_by_key.get((d or {}).get("run_key")) or run_by.get((dag, bd))   # the run the verdict was judged on, else the dag's run for the date
+            d = _detail(v)
+            r = run_by_key.get(d.get("run_key")) or run_by.get((dag, bd))   # the run the verdict was judged on, else the dag's run for the date
         if r is None:
             out.setdefault(key, []).append({"business_date": bd, "run_key": None, "state": None, "status": v["status"], "started_at": None, "ended_at": None, "duration_s": None,
                                             "failed_task": v.get("failed_task"), "error_code": v.get("error_code"), "failing_checks": v.get("failing_checks") or 0, "check_names": [],
@@ -130,7 +138,8 @@ def history(runs: list[dict], tasks: list[dict], tests: list[dict], notes: list[
         if not p:
             continue
         for row in rows:
-            stages = stages_for(p, row["business_date"], run_by_key.get(row.get("run_key")), run_by, by_tasks)
+            trun = run_by_key.get(_detail(vmap.get((key, row["business_date"]))).get("transformation_run_key"))   # the run the verdict was judged on
+            stages = stages_for(p, row["business_date"], run_by_key.get(row.get("run_key")), run_by, by_tasks, transformation_run=trun)
             row["stages"] = stages
             timed = [x["duration_s"] for x in stages if x.get("duration_s") is not None]
             row["ingestion_s"] = next((x["duration_s"] for x in stages if x["role"] == "ingestion"), None)
