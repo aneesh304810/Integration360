@@ -13,6 +13,24 @@ from .reconciler import reconcile
 STAGE_WORD = {"STG2": "staging and intermediate", "DWH": "marts"}
 
 
+def _own_models(p, g: dict) -> set | None:
+    """The models whose rules belong to this pipeline: the staging, intermediate and mart models it declares, plus any mart fed
+    straight from one of those. The lineage closure is not used here: in a joined project it reaches the whole dbt project from
+    one staging model, and every pipeline would then show the same wall of rules. None when the pipeline declares nothing."""
+    declared = {str(m).lower() for m in (tuple(p.staging) + tuple(p.intermediate) + tuple(p.marts))}
+    declared |= {d.split(".")[-1] for d in list(declared)}
+    if not declared:
+        return None
+    by_id = {n["id"]: n for n in g["nodes"]}
+    name_of = lambda n: (n.get("model_name") or n["table"] or "").lower()
+    own = {name_of(n) for n in g["nodes"] if name_of(n) in declared or (n["table"] or "").lower() in declared}
+    for e in g["edges"]:
+        a, b = by_id.get(e["from"]), by_id.get(e["to"])
+        if a and b and b["stage"] == "DWH" and name_of(a) in own and b.get("resource_type") in ("model", None):
+            own.add(name_of(b))
+    return own
+
+
 def rules_for(s, src, bd: str, dag_id: str | None = None) -> dict:
     runs, tasks, tests = repo.recent(3)
     registry = src.control.registry(bd) if src.control.available else []
@@ -37,9 +55,12 @@ def rules_for(s, src, bd: str, dag_id: str | None = None) -> dict:
             incoming: dict[str, list] = {}
             for e in g["edges"]:
                 incoming.setdefault(e["to"], []).append(e)
+            own = _own_models(p, g)
             models: dict[str, dict] = {}
             for n in g["nodes"]:
                 if n["stage"] not in ("STG2", "DWH") or n.get("resource_type") not in ("model", None):
+                    continue
+                if own is not None and (n.get("model_name") or n["table"] or "").lower() not in own:
                     continue
                 ins = incoming.get(n["id"]) or []
                 if not ins:

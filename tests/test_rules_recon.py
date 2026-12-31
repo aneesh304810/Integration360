@@ -20,6 +20,20 @@ def test_rules_reconciled_for_the_date(client, observed):
     assert rules["ACCOUNT_DISPLAY_NAME"]["verdict"] == "unguarded" and rules["ACCOUNT_NUMBER"]["verdict"] == "required"
     assert by["stg_account"]["rules"][0]["verdict"] == "held"      # worst first
     assert p["summary"]["rules"] == sum(len(m["rules"]) for m in p["models"]) and p["summary"]["held"] == 1
+    # the rules are the pipeline's own: its declared staging and intermediate models and the marts they feed, never the
+    # lineage closure, which in a joined project would hand every pipeline the whole dbt project
+    from integration360.engine.rules_recon import _own_models
+    class P:  # a pipeline that declares one staging model nobody else's chain reaches
+        staging, intermediate, marts = ("stg_other",), (), ()
+    g = {"nodes": [{"id": "a", "stage": "STG2", "table": "STG_OTHER", "model_name": "stg_other", "resource_type": "model"},
+                   {"id": "b", "stage": "STG2", "table": "STG_ACCOUNT", "model_name": "stg_account", "resource_type": "model"},
+                   {"id": "c", "stage": "DWH", "table": "HOLDING_OTHER", "model_name": "holding_other", "resource_type": "model"},
+                   {"id": "d", "stage": "DWH", "table": "HOLDING_ACCOUNT", "model_name": "holding_account", "resource_type": "model"}],
+         "edges": [{"from": "a", "to": "c"}, {"from": "b", "to": "d"}, {"from": "a", "to": "b"}]}
+    assert _own_models(P(), g) == {"stg_other", "holding_other"}
+    class Q:
+        staging, intermediate, marts = (), (), ()
+    assert _own_models(Q(), g) is None
     # every pipeline when no dag is given; a pipeline without a manifest says so
     allp = client.get("/integration360/rules", params={"date": BD}).json()["pipelines"]
     assert any(x["dag_id"] == "swp_account_processing" and x["available"] for x in allp)
