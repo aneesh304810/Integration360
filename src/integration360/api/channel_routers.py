@@ -8,7 +8,8 @@ from datetime import date as _date, datetime, timezone
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from ..adapters import configs_from_contracts, gateway_stats
-from ..engine.expectations import expected_interfaces
+from ..engine.downstream import for_date
+from ..engine.expectations import deadline, expected_interfaces
 from ..engine.gate import evaluate as gate_eval
 from ..engine.recon_period import date_range, summarize_period
 from ..engine.reconciler import reconcile
@@ -132,15 +133,17 @@ def recon(request: Request, date: str | None = None, dag_id: str | None = None):
                 continue
             for m in p.staging:
                 held.append(src.hub.held(m, bd))
-    out = []
+    out, now = [], datetime.now(timezone.utc).replace(tzinfo=None)
     for p in s.pipelines:
         if dag_id and p.dag_id != dag_id and p.id != dag_id:
             continue
         inter = src.intermediate.counts(p.intermediate, bd) if p.intermediate and src.intermediate.available else None
         marts = src.target.counts(p.marts, bd) if p.marts and src.target.available else None
         ctx = correlate(p, bd, runs=runs, tasks=tasks, tests=tests, registry=registry, held=held, submissions=subs, intermediate=inter, marts=marts)
+        due = deadline(s, p, bd)
+        reached = for_date(ctx, bool(due and now > due))       # None: too early to say
         for r in reconcile({**ctx, "configs": configs}):
-            out.append({"pipeline_id": p.id, "dag_id": p.dag_id, **r})
+            out.append({"pipeline_id": p.id, "dag_id": p.dag_id, **r, "downstream": reached})
     return {"business_date": bd, "rows": out, "gaps": [r for r in out if r.get("ok") is False]}
 
 
@@ -171,7 +174,9 @@ def recon_summary(request: Request, from_: str | None = Query(None, alias="from"
     models, marts = sorted({m for p in pipes for m in p.staging}), sorted({m for p in pipes for m in p.marts})
     held = {m: src.hub.held_between(m, from_bd, to_bd) for m in models} if src.hub.available else {}
     landed = {m: src.target.counts_between(m, dates) for m in marts} if src.target.available else {}
-    out = summarize_period(s, dates, registry, configs, held, landed, datetime.now(timezone.utc).replace(tzinfo=None), pipes)
+    ints = sorted({t for p in pipes for t in p.intermediate if "@" not in t})      # the tables that carry the business date
+    merged = {t: src.intermediate.counts_between(t, dates) for t in ints} if src.intermediate.available else {}
+    out = summarize_period(s, dates, registry, configs, held, landed, datetime.now(timezone.utc).replace(tzinfo=None), pipes, merged)
     return {"from": from_bd, "to": to_bd, "dates": out, "landed_mode": src.target.mode,
             "source": {"registry": True, "staging": src.hub.available, "target": src.target.available},
-            "unreadable": [m for m, v in {**held, **landed}.items() if v is None]}
+            "unreadable": [m for m, v in {**held, **merged, **landed}.items() if v is None]}

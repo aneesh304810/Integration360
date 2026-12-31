@@ -147,6 +147,14 @@ them. At most 62 days, one query per table. `landed_mode: on_or_after` means the
 the rows updated on or after the date, as in `/recon`, and must not be added up across dates. A table that could not be read is
 named in `unreadable`. `/recon` is the same reconciliation for one date, interface by interface.
 
+The verdict also checks that the rows reached the end. Once the transformation has succeeded, or the cutoff has passed, a date is
+amber when an `INT_*` table holds fewer rows than its staging model passed, or when nothing landed in the target. Merged is
+compared table by table (one staging model against the fullest of the pipeline's tables, several against the `INT_` table of
+the same name; a table counted on its own date column is not compared). Landed only has to be above zero, since a load updates
+only the rows that changed. The reason names the tables; `/recon` carries it as `downstream` with the tables that could not be
+read under `unchecked`, and `/recon/summary` as the state `short`. A stage 2 table merged on a key without the business date
+moves its rows to the latest date, so older dates read short: list such a table with its own date column (`TABLE@COLUMN`).
+
 ## The DAG as deployed
 
 `GET /integration360/dag/{dag}?date=YYYYMMDD` reads the DAG Airflow actually

@@ -4,7 +4,8 @@ completeness  file: every expected interface ARCHIVED (partial when some; missin
               event: every box for the topic closed; outbound: every submission terminal; api: the day's calls answered
 timeliness    on_time when the pipeline closed before its deadline, late when it closed after or has not closed past it, pending before
 correctness   failing when a task failed, a check failed, a file was quarantined or rejected rows exist; warning when rows are held,
-              a check warned or a box has gaps; clean otherwise
+              a check warned, a box has gaps, or rows that passed staging were not merged or nothing landed (engine/downstream.py,
+              judged once the transformation succeeded or the deadline passed); clean otherwise
 status        red when anything failed or is missing past deadline; amber when partial, late, pending past deadline, warnings or holds;
               green when complete, on time and clean; none when nothing is known
 closed        an accounting pipeline is open while anything is held or missing; non-accounting closes with holds carried forward
@@ -14,6 +15,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from ..config import Pipeline, Settings
+from .downstream import for_date
 from .expectations import deadline, expected_interfaces
 from .summary import FAILED_TASK_STATES, FAILING
 
@@ -113,9 +115,12 @@ def compute(s: Settings, ctx: dict, configs: list[dict] | None = None, now: date
     rejected_rows = sum(int(x.get("rejected") or 0) for x in subs)
     gaps = sum(int(b.get("gaps") or 0) for b in boxes)
     rejected_calls = len([c for c in calls if c.get("outcome") in ("REJECTED", "DENIED", "ERROR")])
+    reached = for_date(ctx, past_due)
+    if reached:
+        detail["downstream"] = reached
     if failed_tasks or bad or quarantined_files or failed_files or (run and run.get("state") == "failed") or (dbt and dbt.get("state") == "failed") or rejected_calls:
         correctness = "failing"
-    elif held_rows or warn or gaps or rejected_rows:
+    elif held_rows or warn or gaps or rejected_rows or (reached and reached["issues"]):
         correctness = "warning"
     elif run or dbt or reg or boxes or subs or calls:
         correctness = "clean"
@@ -179,6 +184,7 @@ def _reason(p, completeness, timeliness, correctness, detail, failed_tasks, bad,
                     else f"waiting for {len(f['absent'])} file{'s' if len(f['absent']) != 1 else ''}: {names}")
     if held_rows:
         bits.append(f"{held_rows} row{'s' if held_rows != 1 else ''} held with a reason")
+    bits += [i["text"] for i in (detail.get("downstream") or {}).get("issues") or []]
     if rejected_rows:
         bits.append(f"{rejected_rows} rows rejected by the provider")
     if gaps:

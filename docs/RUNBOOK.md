@@ -288,7 +288,9 @@ The reconciliation row for a pipeline then reads, left to right: promised (the
 trailer), loaded (`RAW_ROW_COUNT`), staged and held (the `STG_*` view), passed
 (staged minus held), merged (the `INT_*` tables for the date) and landed (the
 marts' rows updated since the date, with the marts' total beside). Merged below
-passed is rows the merge dropped. Landed is not expected to equal merged: a
+passed is rows the merge dropped, and nothing landed at all is a load that did
+not reach the target: either turns the verdict amber once the transformation is
+done. Landed is not expected to equal merged: a
 current-state merge updates only the rows that changed, so landed is the day's
 change and the total is the state.
 

@@ -110,7 +110,7 @@ def observe(src: Sources, dates: list[str], s: Settings | None = None, now: date
         listener = src.events.listener(now, s.listener_stall_minutes) if src.events.available else []
         sys_events = src.events.system_events(bd) if src.events.available else []
         gate = gate_eval(s, bd, boxes, sys_events, configs, registry, src.control.date_control(bd) if src.control.available else None)
-        held, seen_models = [], set()
+        held, staging, seen_models = [], [], set()
         if src.hub.available:
             for p in s.pipelines:
                 for m in p.staging:
@@ -118,6 +118,8 @@ def observe(src: Sources, dates: list[str], s: Settings | None = None, now: date
                         continue
                     seen_models.add(m.lower())
                     h = src.hub.held(m, bd)
+                    if h:
+                        staging.append(h)
                     if h and h.get("held_rows"):
                         held.append(h)
         marts, inter = {}, {}
@@ -131,6 +133,9 @@ def observe(src: Sources, dates: list[str], s: Settings | None = None, now: date
                     inter[p.id] = src.intermediate.counts(p.intermediate, bd)
         contexts = [correlate(p, bd, runs=runs, tasks=tasks, tests=tests, registry=registry, held=held, submissions=subs, boxes=boxes, calls=calls,
                               listener=listener, system_events=sys_events, gate=gate, marts=marts.get(p.id), intermediate=inter.get(p.id)) for p in s.pipelines]
+        for ctx in contexts:
+            mine = {m.lower() for m in ctx["pipeline"].staging}
+            ctx["staging"] = [h for h in staging if str(h.get("model") or "").lower() in mine]
         all_gates[bd] = gate
         # backfills and corrections: the registry rows against their last observed state, and reruns of the date's DAGs
         from .corrections import detect_files, detect_reruns, detect_restatements
