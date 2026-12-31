@@ -3,13 +3,14 @@
 returns what a person needs to see where a date stands on that channel."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date as _date, datetime, timezone
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from ..adapters import configs_from_contracts, gateway_stats
 from ..engine.expectations import expected_interfaces
 from ..engine.gate import evaluate as gate_eval
+from ..engine.recon_period import date_range, summarize_period
 from ..engine.reconciler import reconcile
 from ..services.correlation import correlate
 from ..store import repo
@@ -122,6 +123,7 @@ def recon(request: Request, date: str | None = None, dag_id: str | None = None):
     s, src = conf(request), sources(request)
     runs, tasks, tests = repo.recent(3)
     registry = src.control.registry(bd) if src.control.available else []
+    configs = src.control.configs() if src.control.available else []      # an interface switched off in FILE_SCHEMA_CONFIG is not waited for
     subs = src.loaders.submissions(bd) if src.loaders.available else []
     held = []
     if src.hub.available:
@@ -137,6 +139,39 @@ def recon(request: Request, date: str | None = None, dag_id: str | None = None):
         inter = src.intermediate.counts(p.intermediate, bd) if p.intermediate and src.intermediate.available else None
         marts = src.target.counts(p.marts, bd) if p.marts and src.target.available else None
         ctx = correlate(p, bd, runs=runs, tasks=tasks, tests=tests, registry=registry, held=held, submissions=subs, intermediate=inter, marts=marts)
-        for r in reconcile(ctx):
+        for r in reconcile({**ctx, "configs": configs}):
             out.append({"pipeline_id": p.id, "dag_id": p.dag_id, **r})
     return {"business_date": bd, "rows": out, "gaps": [r for r in out if r.get("ok") is False]}
+
+
+MAX_PERIOD_DAYS = 62
+
+
+@router.get("/recon/summary")
+def recon_summary(request: Request, from_: str | None = Query(None, alias="from"), to: str | None = None, dag_id: str | None = None):
+    """The reconciliation over a week or a month: per business date and file pipeline, files arrived against expected, rows
+    promised, loaded, held and landed, and the interfaces behind each gap. One query per table for the whole window."""
+    s, src = conf(request), sources(request)
+    to_bd = date_param(to)
+    from_bd = date_param(from_) if from_ else to_bd
+    try:
+        span = (_date.fromisoformat(to_bd) - _date.fromisoformat(from_bd)).days + 1
+    except ValueError:
+        raise HTTPException(400, "date must be YYYY-MM-DD")
+    if not 1 <= span <= MAX_PERIOD_DAYS:
+        raise HTTPException(400, f"the period must run forward and cover at most {MAX_PERIOD_DAYS} days")
+    if not src.control.available:
+        raise HTTPException(503, f"the control connection is not available: {src.source.reason or 'not configured'}")
+    registry = src.control.registry_between(from_bd, to_bd)
+    if not registry and src.source.reason:                   # a failed read must not look like a month of missing files
+        raise HTTPException(503, f"the file registry could not be read: {src.source.reason}")
+    configs = src.control.configs()
+    pipes = [p for p in s.pipelines if p.channel == "file" and (not dag_id or dag_id in (p.dag_id, p.id))]
+    dates = date_range(from_bd, to_bd)
+    models, marts = sorted({m for p in pipes for m in p.staging}), sorted({m for p in pipes for m in p.marts})
+    held = {m: src.hub.held_between(m, from_bd, to_bd) for m in models} if src.hub.available else {}
+    landed = {m: src.target.counts_between(m, dates) for m in marts} if src.target.available else {}
+    out = summarize_period(s, dates, registry, configs, held, landed, datetime.now(timezone.utc).replace(tzinfo=None), pipes)
+    return {"from": from_bd, "to": to_bd, "dates": out, "landed_mode": src.target.mode,
+            "source": {"registry": True, "staging": src.hub.available, "target": src.target.available},
+            "unreadable": [m for m, v in {**held, **landed}.items() if v is None]}

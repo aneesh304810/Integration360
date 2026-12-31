@@ -66,6 +66,18 @@ class HubReader:
         return {"model": model, "business_date": business_date, "total_rows": _int(t.get("total_rows")), "held_rows": _int(t.get("held_rows")),
                 "reasons": [{"code": str(r.get("code") or ""), "count": _int(r.get("cnt"))} for r in reasons]}
 
+    def held_between(self, model: str, from_bd: str, to_bd: str) -> dict | None:
+        """{business_date: (total_rows, held_rows)} for a staging model over a window, in one query; None when it cannot be read."""
+        try:
+            m = self.stg_schema + ident(model)
+        except ValueError:
+            return None
+        rows = self.stg_src.query(f"SELECT BUSINESS_DATE AS bd, COUNT(*) AS total_rows, SUM(CASE WHEN DQ_STATUS_CD = 'FAIL' THEN 1 ELSE 0 END) AS held_rows FROM {m} "
+                                  f"WHERE BUSINESS_DATE BETWEEN TO_DATE(:a, 'YYYY-MM-DD') AND TO_DATE(:b, 'YYYY-MM-DD') GROUP BY BUSINESS_DATE", {"a": from_bd, "b": to_bd})
+        if not rows and self.stg_src.reason:
+            return None
+        return {str(r["bd"])[:10]: (_int(r.get("total_rows")) or 0, _int(r.get("held_rows")) or 0) for r in rows if r.get("bd")}
+
     def bad_rows(self, stg: str, raw: str, business_date: str, cols: list[str], limit: int = 50) -> dict:
         s, r = self.stg_schema + ident(stg), self.raw_schema + ident(raw)
         cl = [ident(c) for c in cols][:12]

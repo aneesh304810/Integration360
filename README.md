@@ -137,6 +137,16 @@ rejected although FILE_SCHEMA_CONFIG now allows zero rows for it), and the cover
 seen but not configured). The thresholds are the `files:` block of `config/rules.yml`. ARCHIVED counts as success and
 QUARANTINED, FAILED and ARCHIVE_FAILED as failure.
 
+## Reconciliation over a week or a month
+
+`GET /integration360/recon/summary?from=YYYY-MM-DD&to=YYYY-MM-DD&dag_id=` answers which dates need a look, newest first: per
+business date and file pipeline, the files arrived against expected, the rows promised, loaded, held and landed, and the
+interfaces behind each gap (`missing`, `failed`, `unfinished`, or `rows` when loaded differs from promised). A file that has not
+arrived is `waiting` until the pipeline's cutoff and `missing` after it. Weekends and holidays appear only when a file came for
+them. At most 62 days, one query per table. `landed_mode: on_or_after` means the target keeps current state only, so `landed` is
+the rows updated on or after the date, as in `/recon`, and must not be added up across dates. A table that could not be read is
+named in `unreadable`. `/recon` is the same reconciliation for one date, interface by interface.
+
 ## The DAG as deployed
 
 `GET /integration360/dag/{dag}?date=YYYYMMDD` reads the DAG Airflow actually

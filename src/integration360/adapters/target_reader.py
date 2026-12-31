@@ -123,3 +123,26 @@ class TargetReader:
                 row["total"] = int(tot[0].get("cnt") or 0) if tot else None
             out.append(row)
         return out
+
+    def counts_between(self, spec: str, dates: list[str]) -> dict | None:
+        """{business_date: rows} for one table over the dates, in one query, counted as `counts` does for a single date: rows of
+        the date, or in on_or_after mode the rows updated on or after it. None when the table cannot be read."""
+        if not self.src or not dates:
+            return None
+        try:
+            table, col = self._split(str(spec))
+            name = self._name(table)
+        except ValueError:
+            return None
+        where, binds = f"{col} >= TO_DATE(:a, 'YYYY-MM-DD')", {"a": min(dates)}
+        if self.mode == "equals":
+            where += f" AND {col} < TO_DATE(:b, 'YYYY-MM-DD') + 1"; binds["b"] = max(dates)
+        if self.writer_column and self.writer:
+            where += f" AND {self.writer_column} = :writer"; binds["writer"] = self.writer
+        rows = self.src.query(f"SELECT TRUNC({col}) AS bd, COUNT(*) AS cnt FROM {name} WHERE {where} GROUP BY TRUNC({col})", binds)
+        if not rows and self.src.reason:
+            return None
+        per = {str(r["bd"])[:10]: int(r.get("cnt") or 0) for r in rows if r.get("bd")}
+        if self.mode == "equals":
+            return {d: per.get(d, 0) for d in dates}
+        return {d: sum(n for k, n in per.items() if k >= d) for d in dates}
