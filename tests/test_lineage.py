@@ -47,6 +47,9 @@ def test_build_resolves_columns_through_ctes_and_the_dq_macro():
     assert e[("STG1:RAW_ACCOUNTS:ACCOUNT_STATUS_CODE", "STG2:STG_ACCOUNT:ACCOUNT_STATUS_CODE")]["kind"] == "trim"
     assert e[("STG2:STG_ACCOUNT:ACCOUNT_STATUS_CODE", "STG2:INT_ACCOUNT:STATUS_NUM")]["kind"] == "ren"
     assert e[("STG2:INT_ACCOUNT:BASE_CCY", "DWH:HOLDING_ACCOUNT:BASE_CURRENCY")]["kind"] == "direct"
+    # the sub-layer comes from the model's folder in the project: the lanes of the lineage picture are the project's own
+    sub = {m["name"]: m["sublayer"] for m in b["models"].values()}
+    assert sub["stg_account"] == "staging" and sub["int_account"] == "intermediate" and sub["holding_account"] == "marts" and sub.get("raw_accounts", "raw") == "raw"
     # the DQ macro: the required columns make the status, the reasons follow it
     assert e[("STG2:STG_ACCOUNT:ACCOUNT_BASE_CURRENCY", "STG2:STG_ACCOUNT:DQ_STATUS_CD")]["label"] == "required"
     assert ("STG2:STG_ACCOUNT:DQ_STATUS_CD", "STG2:STG_ACCOUNT:DQ_FAIL_REASON_CDS") in e

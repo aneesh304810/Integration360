@@ -69,6 +69,9 @@ def graph_for(s: Settings, src, dag_id: str | None, business_date: str, model: s
         seeds = {by_model_name[m.lower()] for m in p.staging if m.lower() in by_model_name}
     keep_models = _closure(nodes, edges, seeds) if seeds else {n["model"] for n in nodes}
     nodes = [n for n in nodes if n["model"] in keep_models]
+    sub_of = {m.get("uid"): m.get("sublayer") or "" for m in ((man or {}).get("models_by_name") or {}).values()}
+    for n in nodes:
+        n["sublayer"] = sub_of.get(n["model"], "")
     ids = {n["id"] for n in nodes}
     edges = [e for e in edges if e["from"] in ids and e["to"] in ids]
     # ---- the file columns in front of each RAW table, from the contracts

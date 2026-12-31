@@ -48,6 +48,19 @@ def _stage(node: dict) -> str:
     return "STG2"
 
 
+def _sublayer(node: dict) -> str:
+    """Where the model sits inside its layer, from its folder in the dbt project: staging, intermediate, marts; a source is raw.
+    Empty when the folder says nothing (the UI then goes by the name)."""
+    if node.get("resource_type") == "source":
+        return "raw"
+    fqn = [str(x).lower() for x in (node.get("fqn") or [])]
+    path = str(node.get("original_file_path") or node.get("path") or "").lower().replace("\\", "/")
+    for word in ("staging", "intermediate", "marts"):
+        if word in fqn or f"/{word}/" in path or path.startswith(f"{word}/"):
+            return word
+    return ""
+
+
 def _relation_key(node: dict) -> str:
     """How the compiled SQL names this relation: the last part of relation_name, else alias or identifier, upper case."""
     rn = str(node.get("relation_name") or "")
@@ -214,7 +227,7 @@ def build_from_manifest(manifest: dict, catalog: dict | None = None, dag_id: str
         by_rel[_relation_key(n)] = uid
         cat_cols = [c.get("name") or k for k, c in ((cat_nodes.get(uid) or {}).get("columns") or {}).items()]
         from .logic import doc_of
-        models[uid] = {"uid": uid, "name": str(n.get("name") or ""), "table": _relation_key(n), "stage": _stage(n), "resource_type": n.get("resource_type"),
+        models[uid] = {"uid": uid, "name": str(n.get("name") or ""), "table": _relation_key(n), "stage": _stage(n), "sublayer": _sublayer(n), "resource_type": n.get("resource_type"),
                        "schema": str(n.get("schema") or ""), "depends_on": list(((n.get("depends_on") or {}).get("nodes")) or []),
                        "tags": [str(t) for t in (n.get("tags") or [])], "fqn": [str(f) for f in (n.get("fqn") or [])],
                        "columns": [str(c).upper() for c in cat_cols], "required": [], "unresolved": None, "tests": {}, "doc": doc_of(n), "logic": None}

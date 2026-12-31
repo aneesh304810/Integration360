@@ -62,7 +62,7 @@ def models_(request: Request, dag_id: str, date: str | None = None):
     out = []
     for name, m in models.items():
         doc, logic = m.get("doc") or {}, m.get("logic") or {}
-        out.append({"name": name, "uid": m["uid"], "stage": m.get("stage"), "layer": {"SRC": "file", "STG1": "RAW", "STG2": "staging and intermediate", "DWH": "marts"}.get(m.get("stage"), m.get("stage")),
+        out.append({"name": name, "uid": m["uid"], "stage": m.get("stage"), "sublayer": m.get("sublayer") or "", "layer": {"SRC": "file", "STG1": "RAW", "STG2": "staging and intermediate", "DWH": "marts"}.get(m.get("stage"), m.get("stage")),
                     "resource_type": m.get("resource_type"), "table": m.get("table"), "schema": m.get("schema"), "tags": m.get("tags") or [], "path": doc.get("path"),
                     "description": doc.get("description") or "", "materialized": doc.get("materialized") or ("source" if m.get("resource_type") == "source" else ""),
                     "incremental_strategy": doc.get("incremental_strategy") or "", "unique_key": doc.get("unique_key") or [],

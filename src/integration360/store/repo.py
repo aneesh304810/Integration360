@@ -490,7 +490,7 @@ def save_lineage(built: dict) -> dict:
                 edge_key=f"{h}|{e['from']}|{e['to']}|{e['kind']}"[:950], manifest_hash=h, from_id=e["from"][:450], to_id=e["to"][:450], kind=e.get("kind"),
                 label=str(e.get("label") or "")[:100], transform=str(e.get("transform") or "")[:200], model_uid=str(e.get("model") or "")[:400],
                 expression=(str(e.get("expression") or "")[:1000] or None)))
-        summary = {str(m.get("name") or uid.split(".")[-1]): {"uid": uid, "tags": m.get("tags") or [], "fqn": m.get("fqn") or [], "stage": m.get("stage"), "table": m.get("table"), "schema": m.get("schema"),
+        summary = {str(m.get("name") or uid.split(".")[-1]): {"uid": uid, "tags": m.get("tags") or [], "fqn": m.get("fqn") or [], "stage": m.get("stage"), "sublayer": m.get("sublayer") or "", "table": m.get("table"), "schema": m.get("schema"),
                                                                 "resource_type": m.get("resource_type"), "depends_on": m.get("depends_on") or [], "columns": m.get("columns") or [], "required": m.get("required") or [],
                                                                 "tests": m.get("tests") or {}, "unresolved": m.get("unresolved"), "doc": m.get("doc") or {}, "logic": m.get("logic")}
                    for uid, m in models.items() if m.get("resource_type") in ("model", "seed", "snapshot", "source")}
