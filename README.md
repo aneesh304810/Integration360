@@ -134,7 +134,9 @@ holidays are never expected), the error codes by count and the files each hits, 
 failures (same file, same code), the registry rows with retries at or above the threshold, files received days after their
 business date, archived files whose file, trailer and RAW counts disagree, the configuration inconsistencies (an empty file
 rejected although FILE_SCHEMA_CONFIG now allows zero rows for it), and the coverage both ways (configured but never seen,
-seen but not configured). The thresholds are the `files:` block of `config/rules.yml`. ARCHIVED counts as success and
+seen but not configured). The thresholds are the `files:` block of `config/rules.yml`. Its
+`optional_feeds` are the active feeds the vendor does not send every day: absent is fine, one that arrives is judged like
+any other. Keep the list in step with `OPTIONAL_FEEDS` in the ingestion DAG. ARCHIVED counts as success and
 QUARANTINED, FAILED and ARCHIVE_FAILED as failure.
 
 ## Reconciliation over a week or a month

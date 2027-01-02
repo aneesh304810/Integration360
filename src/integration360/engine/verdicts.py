@@ -42,8 +42,8 @@ def compute(s: Settings, ctx: dict, configs: list[dict] | None = None, now: date
     # ---- completeness, by channel
     finished_at = None
     if p.channel == "file":
-        exp = expected_interfaces(p, configs or [])
         by = {r["file_name"]: r for r in reg}
+        exp = expected_interfaces(p, configs or [], by)
         archived = [i for i in exp if by.get(i, {}).get("status") == "ARCHIVED"]
         quarantined = [i for i in exp if by.get(i, {}).get("status") == "QUARANTINED"]
         failed = [i for i in exp if by.get(i, {}).get("status") in ("FAILED",)]

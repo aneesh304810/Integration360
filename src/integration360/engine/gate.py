@@ -22,6 +22,8 @@ def evaluate(s: Settings, business_date: str, boxes: list[dict], system_events: 
     arm_a["met"] = all(c["met"] for c in arm_a["conditions"])
     expected = sorted({str(c.get("file_name") or "").upper() for c in configs if str(c.get("delivery_frequency") or "DAILY").upper() == "DAILY" and int(c.get("is_active") or 1) == 1})
     archived = {str(r.get("file_name") or "").upper() for r in registry if str(r.get("status") or "").upper() == "ARCHIVED"}
+    came = {str(r.get("file_name") or "").upper() for r in registry}
+    expected = [i for i in expected if i not in s.optional_feeds or i in came]      # an optional feed is waited for only once it has arrived
     missing = [i for i in expected if i not in archived]
     arm_b = {"name": "file arm", "conditions": [{"what": "expected active DAILY interfaces minus ARCHIVED interfaces is empty", "met": bool(expected) and not missing,
                                                  "expected": len(expected), "archived": len(expected) - len(missing), "missing": missing[:10]}]}

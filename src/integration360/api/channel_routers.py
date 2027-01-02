@@ -34,7 +34,7 @@ def files(request: Request, date: str | None = None):
     for p in s.pipelines:
         if p.channel != "file":
             continue
-        for i in expected_interfaces(p, configs):
+        for i in expected_interfaces(p, configs, by):
             seen.add(i)
             r = by.get(i)
             out.append({"interface": i, "pipeline_id": p.id, "dag_id": p.dag_id, "pipeline": p.name, "domain": p.domain, "sla": p.sla, "expected": True,

@@ -91,6 +91,7 @@ class Pipeline:
     window: str = ""                  # "HH:MM" local time the files start landing on the business date (file channel); rules.calendar.delivery_from otherwise
     live: bool = True                 # false while the channel is in development: no verdict is judged, CP 360 shows its demo
 
+    optional: tuple[str, ...] = ()    # the interfaces that may be absent on a date, set from rules.files.optional_feeds when the pipelines are loaded
     accounting: bool = False          # set from rules.accounting_domains when the pipelines are loaded
 
 
@@ -199,6 +200,11 @@ class Settings:
         return {str(d).lower() for d in (self.rules.get("accounting_domains") or ["Accounting"])}
 
     @property
+    def optional_feeds(self) -> set:
+        """Active feeds the vendor does not send every day: not waited for, judged when they come."""
+        return {str(f).strip().upper() for f in ((self.rules.get("files") or {}).get("optional_feeds") or [])}
+
+    @property
     def side_tasks(self) -> set:
         """Tasks whose failure leaves the data as it was (documentation): reported, never a failed date."""
         return {str(t) for t in ((self.rules.get("transformation") or {}).get("side_tasks") or [])}
@@ -281,7 +287,7 @@ class Settings:
             s.listener_stall_minutes = int(th["listener_stall_minutes"])
         if not env("I360_GATE_SYSTEM_EVENT") and (s.rules.get("gate") or {}).get("system_event"):
             s.gate_system_event = str(s.rules["gate"]["system_event"])
-        s.pipelines = load_pipelines(s.pipelines_file, s.accounting_domains)
+        s.pipelines = load_pipelines(s.pipelines_file, s.accounting_domains, s.optional_feeds)
         s.datasets_file = env("I360_DATASETS_FILE", "config/datasets.yml")
         s.datasets, s.restricted_columns = load_datasets(s.datasets_file)
         return s
@@ -413,7 +419,7 @@ def load_datasets(path: str) -> tuple[list[Dataset], list[str]]:
     return out, restricted
 
 
-def load_pipelines(path: str, accounting_domains: set | None = None) -> list[Pipeline]:
+def load_pipelines(path: str, accounting_domains: set | None = None, optional_feeds: set | None = None) -> list[Pipeline]:
     p = config_path(path)
     if not p.exists():
         return []
@@ -428,7 +434,7 @@ def load_pipelines(path: str, accounting_domains: set | None = None) -> list[Pip
             restatements=tuple(str(x) for x in (row.get("restatements") or [])),
             transformation_dag_id=str(row.get("transformation_dag_id") or ""),
             topic=str(row.get("topic") or ""), route=str(row.get("route") or ""), loader=str(row.get("loader") or ""), sla=str(row.get("sla") or ""),
-            window=str(row.get("window") or ""), live=bool(row.get("live", True)),
+            window=str(row.get("window") or ""), optional=tuple(i for i in (str(x).upper() for x in (row.get("interfaces") or [])) if i in (optional_feeds or set())), live=bool(row.get("live", True)),
             accounting=str(row.get("domain") or "Non-accounting").lower() in (accounting_domains or {"accounting"}),
         ))
     return out

@@ -27,4 +27,4 @@ def files_summary(request: Request, days: int = Query(31, ge=1, le=400), to: str
     rows = src.control.registry_between(from_bd, to_bd)
     configs = src.control.configs()
     return summarize(rows, configs, from_bd=from_bd, to_bd=to_bd, retry_threshold=rt, lag_days=int(rules.get("lag_days", 2)), recurring_min=int(rules.get("recurring_min", 3)),
-                     is_business_day=lambda d: is_business_day(d, s), now=now.replace(tzinfo=None))
+                     is_business_day=lambda d: is_business_day(d, s), now=now.replace(tzinfo=None), optional=s.optional_feeds)

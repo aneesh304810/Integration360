@@ -44,13 +44,13 @@ def detect(s: Settings, business_date: str, contexts: list[dict], configs: list[
             have = {r["file_name"] for r in ctx.get("registry") or []}
             dbt = ctx.get("dbt_run")
             if dbt and dbt.get("started_at"):
-                exp = expected_interfaces(p, configs)
                 by = {r["file_name"]: r for r in ctx.get("registry") or []}
+                exp = expected_interfaces(p, configs, by)
                 not_in = [i for i in exp if by.get(i, {}).get("status") != "ARCHIVED" or (by[i].get("archive_ts") and by[i]["archive_ts"] > dbt["started_at"])]
                 if exp and not_in:
                     out.append({"kind": "transform_on_incomplete", "dag_id": p.dag_id, "business_date": business_date, "severity": "high", "what": ", ".join(not_in[:5]),
                                 "message": f"{p.name}: transformation started at {dbt['started_at'].strftime('%H:%M')} with {len(not_in)} of {len(exp)} expected files not loaded ({', '.join(not_in[:3])}); the file-completeness gate did not hold"})
-            for i in expected_interfaces(p, configs):
+            for i in expected_interfaces(p, configs, have):
                 if i not in have and past:
                     out.append({"kind": "missing_file", "dag_id": p.dag_id, "business_date": business_date, "severity": "high", "what": i,
                                 "message": f"{p.name}: {i} expected and not received by {p.sla}"})

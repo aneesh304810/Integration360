@@ -34,7 +34,7 @@ def reconcile(ctx: dict) -> list[dict]:
     # the interfaces the pipeline expects that have no registry row yet: named, so "waiting" says for what
     if p.channel == "file":
         seen = {str(r.get("file_name") or "").upper() for r in ctx.get("registry") or []}
-        for i in expected_interfaces(p, ctx.get("configs") or []):
+        for i in expected_interfaces(p, ctx.get("configs") or [], seen):
             if i not in seen:
                 out.append({"interface": i, "status": "NOT ARRIVED", "promised": None, "loaded": None, "staged": None, "held": None, "passed": None,
                             "merged": None, "landed": None, "target_total": None, "load_gap": None, "ok": None})

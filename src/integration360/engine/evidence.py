@@ -39,6 +39,7 @@ def evidence_for(bd: str, s, src, now: datetime | None = None) -> dict:
     if not registry:
         registry = [{"file_name": k, **v} for k, v in (repo.file_states(bd) or {}).items()]
     seen = {r["file_name"].upper(): r for r in registry}
+    expected = {i: ps for i, ps in expected.items() if i in seen or i not in s.optional_feeds}
     deliveries = []
     for name in sorted(set(expected) | set(seen)):
         r = seen.get(name)

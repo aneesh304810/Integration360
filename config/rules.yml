@@ -44,6 +44,9 @@ target:                             # stage 3, the marts: current-state tables a
   writer_column: UPD_USER           # with I360_TARGET_WRITER set (the user id the loads run as), only that user's rows count
 
 files:                              # the file ingestion analytics (GET /files/summary)
+  # active feeds the vendor does not send every day: absent is fine, one that arrives is judged like any other.
+  # Keep in step with OPTIONAL_FEEDS in the ingestion DAG's bbh_ingestion_config.py
+  optional_feeds: [ACCOUNTSUPPLEMENTAL, MODELALLOC, MODELSINTEXT, PORTFOLIO]
   retry_threshold: 3                # a registry row with this many retries or more is listed
   lag_days: 2                       # a file received more than this many days after its business date is listed as late
   recurring_min: 3                  # the same file failing with the same code this often is a recurring failure

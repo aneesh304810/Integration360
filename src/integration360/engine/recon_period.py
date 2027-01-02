@@ -32,7 +32,7 @@ def pipeline_date(s: Settings, p, bd: str, rows: list[dict], configs: list[dict]
         n = str(r.get("file_name") or "").upper()
         if n in names:
             by[n] = r                                    # a file delivered again: its latest registry row
-    expected = expected_interfaces(p, configs) if is_business_day(date.fromisoformat(bd), s) else []
+    expected = expected_interfaces(p, configs, by) if is_business_day(date.fromisoformat(bd), s) else []
     expected = expected + sorted(n for n in by if n not in expected)      # what came unasked is still reconciled
     due = deadline(s, p, bd)
     past_due = bool(due and now > due)

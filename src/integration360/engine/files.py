@@ -24,11 +24,11 @@ def _d(s: str) -> date:
 
 
 def summarize(rows: list[dict], configs: list[dict], *, from_bd: str, to_bd: str, retry_threshold: int = 3, lag_days: int = 2, recurring_min: int = 3,
-              is_business_day=None, now: datetime | None = None) -> dict:
+              is_business_day=None, now: datetime | None = None, optional=()) -> dict:
     is_business_day = is_business_day or (lambda d: d.weekday() < 5)
     now = now or datetime.utcnow()
     cfg = {c["file_name"].upper(): c for c in configs}
-    daily = [c for c in cfg.values() if str(c.get("delivery_frequency") or "DAILY").upper() == "DAILY"]
+    daily = [c for c in cfg.values() if str(c.get("delivery_frequency") or "DAILY").upper() == "DAILY" and c["file_name"].upper() not in optional]
     by_date: dict[str, Counter] = defaultdict(Counter)
     by_file: dict[str, dict] = defaultdict(lambda: {"total": 0, "archived": 0, "failed": 0, "in_progress": 0, "errors": Counter(), "zero_rows": 0, "last_seen": "", "rows_loaded": 0})
     by_error: Counter = Counter()
