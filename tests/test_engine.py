@@ -100,7 +100,7 @@ def test_listener_and_gate(observed, sources, env):
     stalled = [p for p in parts if p["stalled"]]
     assert len(parts) == 3 and len(stalled) == 1 and stalled[0]["partition"] == 1 and stalled[0]["lag"] == 11
     gate = observed["gates"][BD]
-    assert not gate["satisfied"] and gate["date_control"] == "PENDING"
+    assert not gate["satisfied"] and gate["date_control"] == "WAITING"
     a, b = gate["arms"]
     assert a["conditions"][0]["met"] is False and a["conditions"][1]["met"] is False   # a box open; no EDB event
     assert {"FEECOMPUTATION", "FEEGROUP", "ACCOUNTS", "TAXLOTS"} <= set(b["conditions"][0]["missing"])

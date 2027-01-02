@@ -16,7 +16,7 @@ def test_control_reader_configs_registry_and_stale(sources):
     assert "hunter2" not in d and "db01" not in d and "15204" in d
     stale = sources.control.stale(90, NOW)
     assert [r["file_name"] for r in stale] == ["ACCOUNTS"]
-    assert sources.control.date_control(BD)["status"] == "PENDING"
+    assert sources.control.date_control(BD)["status"] == "WAITING"
 
 
 def test_hub_reader_counts_and_reasons(sources):

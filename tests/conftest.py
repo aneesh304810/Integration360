@@ -116,7 +116,7 @@ def tables():
               "response_summary": "accepted", "latency_ms": 30 + i, "decision": "ALLOW", "submission_id": "SUB-7002", "message_id": f"m-{10+i}", "correlation_id": f"c-{10+i}"} for i in range(20)],
         # RAW_ACCOUNTS has lost SERVICE_TIER and grown an extra column against contract v5
         "ALL_TAB_COLUMNS": [{"column_name": c} for c in ["ACCOUNT_NUMBER", "ACCOUNT_DISPLAY_NAME", "ACCOUNT_ID", "ACCOUNT_BASE_CURRENCY", "DEFAULT_DISPOSITION_METHOD", "AMEND_SEQ", "LEGACY_FLAG"]],
-        "DATE_CONTROL": [{"business_date": BD, "status": "PENDING", "closed_at": None}],
+        "BBH_BUSINESS_DATE_CONTROL": [{"business_date": BD, "status": "WAITING", "expected_feeds": 3, "loaded_feeds": 2, "missing_feeds": "CASH", "blocked_feeds": None}],
         # the listener: transactions partition 1 has lag and has not seen an envelope for two hours
         "EVENT_OFFSET": [
             {"topic": "sdc.transactions", "partition_no": 0, "consumer_group": "hub-listener", "committed_offset": 1204881, "head_offset": 1204881, "last_event_ts": _ts(10, 58), "updated_at": _ts(10, 58)},

@@ -62,7 +62,7 @@ def test_listener_page(client, observed):
     assert [e["name"] for e in l["system_events"]] == ["PRICING"]
     assert l["gate"]["satisfied"] is False and l["gate"]["arms"][0]["name"] == "event arm"
     ev = client.get("/integration360/events", params={"date": BD}).json()
-    assert ev["gate"]["date_control"] == "PENDING" and len(ev["listener"]) == 3
+    assert ev["gate"]["date_control"] == "WAITING" and len(ev["listener"]) == 3
 
 
 def test_dbt_native_json_log_and_forwarder_fields(client):

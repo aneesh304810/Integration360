@@ -95,7 +95,7 @@ def evidence_for(bd: str, s, src, now: datetime | None = None) -> dict:
             "deliveries": deliveries, "runs": runs, "tests": {"counts": tcount, "failing": failing}, "pipelines": pipes, "date_control": dc,
             "corrections": corrections, "notes": notes, "access": access,
             "sources": {"deliveries": reg_source, "runs": "Airflow run and task records (i360_run, i360_task)", "tests": "dbt run results (i360_test)",
-                        "pipelines": "verdicts (int360_verdict_snapshot)", "date_control": "DATE_CONTROL, read live" if dc else "DATE_CONTROL not readable",
+                        "pipelines": "verdicts (int360_verdict_snapshot)", "date_control": f"{s.tables['date_control']}, read live" if dc else f"{s.tables['date_control']}: no row for the date, or not readable",
                         "corrections": "i360_correction", "notes": "i360_note", "access": "i360_value_lookup"}}
 
 
@@ -129,8 +129,10 @@ def evidence_markdown(ev: dict) -> str:
         L.append(f"| {p['name']} | {p['status']} | {p['completeness']} | {p['timeliness']} | {p['correctness']} | {p['closed'] or ''} | {p['held_rows'] or 0} | {p['reason'] or ''} |")
     dc = ev.get("date_control")
     L += ["", "## Date control", ""]
-    L.append(f"Status {dc['status']}; SLA cut-off {dc.get('sla_cutoff') or ''}; triggered {dc.get('triggered_at') or ''}; completed {dc.get('completed_at') or ''}; ingestion run {dc.get('ingestion_run_id') or ''}; transformation run {dc.get('transformation_run_id') or ''}"
-             if dc else "DATE_CONTROL was not readable when this was generated.")
+    L.append(f"Status {dc['status']}; " + (f"feeds loaded {dc['loaded_feeds']} of {dc['expected_feeds']}; " if dc.get("expected_feeds") is not None else "")
+             + (f"missing {dc['missing_feeds']}; " if dc.get("missing_feeds") else "") + (f"blocked {dc['blocked_feeds']}; " if dc.get("blocked_feeds") else "")
+             + (f"failed {dc['failed_at']}; " if dc.get("failed_at") else "") + f"SLA cut-off {dc.get('sla_cutoff') or ''}; triggered {dc.get('triggered_at') or ''}; completed {dc.get('completed_at') or ''}; ingestion run {dc.get('ingestion_run_id') or ''}; transformation run {dc.get('transformation_run_id') or ''}"
+             if dc else "No date control row for the date, or the table was not readable, when this was generated.")
     L += ["", "## Corrections", ""] + ([f"- {c['kind']} {c['file'] or ''}: {c['before'] or ''} → {c['after'] or ''} ({c['detected_at']})" for c in ev["corrections"]] or ["None recorded."])
     L += ["", "## Operator notes", ""] + ([f"- {n['pipeline']}: root cause: {n['root_cause'] or ''}; action: {n['action'] or ''} ({n['author'] or 'unknown'}, {n['at']})" for n in ev["notes"]] or ["None."])
     a = ev["access"]

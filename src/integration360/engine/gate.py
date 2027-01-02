@@ -31,7 +31,7 @@ def evaluate(s: Settings, business_date: str, boxes: list[dict], system_events: 
     dc = (date_control or {}).get("status")
     d = date_control or {}
     iso = lambda v: v.isoformat() if hasattr(v, "isoformat") else (str(v) if v else None)  # noqa: E731
-    triggered = str(dc or "").upper() in ("TRIGGER", "TRIGGERED", "COMPLETE", "COMPLETED", "CLOSED") or bool(d.get("triggered_at")) or bool(d.get("completed_at"))
+    triggered = str(dc or "").upper() in ("TRIGGER", "TRIGGERED", "COMPLETE", "COMPLETED", "CLOSED", "TRANSFORMED", "TRANSFORM_FAILED") or bool(d.get("triggered_at")) or bool(d.get("completed_at"))
     return {"business_date": business_date, "date_control": dc, "triggered": triggered,
             "date_control_detail": {"status": dc, "sla_cutoff": iso(d.get("sla_cutoff")), "triggered_at": iso(d.get("triggered_at")), "completed_at": iso(d.get("completed_at")),
                                     "ingestion_run_id": d.get("ingestion_run_id"), "transformation_run_id": d.get("transformation_run_id")} if date_control else None,

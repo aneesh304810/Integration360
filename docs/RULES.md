@@ -140,11 +140,12 @@ only; everything else about the layer stays as `rules.yml` says.
 
 ## The date control row
 
-`DATE_CONTROL` carries, per business date: `STATUS` (PENDING by default), `SLA_CUTOFF_TS`,
-`TRIGGER_TS` (the transformation was triggered), `COMPLETE_TS` (the date completed) and
-the ingestion and transformation DAG run ids. The gate reads all of them: a trigger or a
-completion timestamp counts as triggered whatever the status word says, and the detail
-is on the gate for the listener page and the verdict.
+`BBH_BUSINESS_DATE_CONTROL` is written by the ingestion DAG (`bbh_date_control.py`), one row per business date with at
+least one file: `STATUS` (WAITING, BLOCKED, READY, TRIGGERED, TRANSFORMED, TRANSFORM_FAILED), the feeds expected, loaded,
+missing and blocked, `READY_TS`, `TRIGGERED_TS`, `COMPLETED_TS` and `TRANSFORM_RUN_ID`, times in UTC. It is read only: shown
+on each date of the Reconcile page and in the evidence, and its run id says which transformation run worked the date. It
+does not change a verdict. `I360_T_DATE_CONTROL` names another table; the earlier `DATE_CONTROL` layout
+(`SLA_CUTOFF_TS`, `TRIGGER_TS`, `COMPLETE_TS`, the two DAG run ids) is still understood.
 
 
 ## The deployed DAG and the column expressions

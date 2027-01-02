@@ -165,7 +165,7 @@ def test_date_control_reads_the_hub_columns_and_a_trigger_timestamp_counts_as_tr
     from integration360.engine.gate import evaluate
     row = {"business_date": "2026-12-16", "status": "PENDING", "sla_cutoff_ts": datetime(2026, 12, 17, 7, 0), "trigger_ts": datetime(2026, 12, 17, 4, 20), "complete_ts": None,
            "ingestion_dag_run_id": "scheduled__2026-12-17T04:00:00", "transformation_dag_run_id": None}
-    rdr = OracleControlReader(FakeSource({"DATE_CONTROL": [row]}))
+    rdr = OracleControlReader(FakeSource({"BBH_BUSINESS_DATE_CONTROL": [row]}))
     dc = rdr.date_control("2026-12-16")
     assert dc["status"] == "PENDING" and dc["triggered_at"] == row["trigger_ts"] and dc["sla_cutoff"] == row["sla_cutoff_ts"] and dc["ingestion_run_id"].startswith("scheduled__")
     assert dc["closed_at"] is None and dc["completed_at"] is None

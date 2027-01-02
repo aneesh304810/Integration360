@@ -144,7 +144,9 @@ def recon(request: Request, date: str | None = None, dag_id: str | None = None):
         reached = for_date(ctx, bool(due and now > due))       # None: too early to say
         for r in reconcile({**ctx, "configs": configs}):
             out.append({"pipeline_id": p.id, "dag_id": p.dag_id, **r, "downstream": reached})
-    return {"business_date": bd, "rows": out, "gaps": [r for r in out if r.get("ok") is False]}
+    controls = src.control.date_controls(bd, bd) if src.control.available else None
+    return {"business_date": bd, "rows": out, "gaps": [r for r in out if r.get("ok") is False],
+            "date_control": (controls or {}).get(bd), "date_control_read": controls is not None}
 
 
 MAX_PERIOD_DAYS = 62
@@ -177,6 +179,9 @@ def recon_summary(request: Request, from_: str | None = Query(None, alias="from"
     ints = sorted({t for p in pipes for t in p.intermediate if "@" not in t})      # the tables that carry the business date
     merged = {t: src.intermediate.counts_between(t, dates) for t in ints} if src.intermediate.available else {}
     out = summarize_period(s, dates, registry, configs, held, landed, datetime.now(timezone.utc).replace(tzinfo=None), pipes, merged)
-    return {"from": from_bd, "to": to_bd, "dates": out, "landed_mode": src.target.mode,
+    controls = src.control.date_controls(from_bd, to_bd)
+    for d in out:
+        d["date_control"] = (controls or {}).get(d["business_date"])
+    return {"from": from_bd, "to": to_bd, "dates": out, "landed_mode": src.target.mode, "date_control_read": controls is not None,
             "source": {"registry": True, "staging": src.hub.available, "target": src.target.available},
             "unreadable": [m for m, v in {**held, **merged, **landed}.items() if v is None]}

@@ -13,7 +13,7 @@ sources in SQL:
 |---|---|---|
 | Airflow | REST API pull, task callbacks push, and the task pods' structured events | runs, tasks, tries, the one error line of a failed task |
 | dbt | run_results and manifest from the artifacts volume, or posted after `dbt build`, or the JSON log relayed as events | model and test results per node, failures, warnings |
-| Oracle control schema | read-only, counts and states only | FILE_SCHEMA_CONFIG, FILE_REGISTRY, the held rows in staging (DQ_STATUS_CD FAIL), DATE_CONTROL |
+| Oracle control schema | read-only, counts and states only | FILE_SCHEMA_CONFIG, FILE_REGISTRY, the held rows in staging (DQ_STATUS_CD FAIL), BBH_BUSINESS_DATE_CONTROL |
 | Event listener registries | read-only | micro-batch boxes, committed offsets per partition, the provider's system events |
 | Outbound registry | read-only | submissions and every status observation about them |
 | CP API gateway | its call log table, or its admin endpoint | calls per route, decisions, HTTP status, latency |

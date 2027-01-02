@@ -23,7 +23,7 @@ from .config import ROOT, reset_settings, settings
 CONNECTORS = [
     {"key": "store", "title": "The service's own store", "why": "where verdicts, runs and events are kept; SQLite on a path, or Oracle",
      "fields": [{"env": "I360_STORE_URL", "label": "Store URL", "secret": True, "placeholder": "sqlite:///./integration360.db  or  oracle+oracledb://<user>:<password>@<host>:<port>/?service_name=<service>"}]},
-    {"key": "oracle", "title": "Control connection (Oracle, read-only)", "why": "FILE_SCHEMA_CONFIG, FILE_REGISTRY, DATE_CONTROL, the RAW_* tables, the event and outbound registries",
+    {"key": "oracle", "title": "Control connection (Oracle, read-only)", "why": "FILE_SCHEMA_CONFIG, FILE_REGISTRY, BBH_BUSINESS_DATE_CONTROL, the RAW_* tables, the event and outbound registries",
      "fields": [{"env": "I360_ORACLE_DSN", "label": "DSN", "secret": False, "placeholder": "<host>:<port>/<service>, or oracle+oracledb://<user>:<password>@<host>:<port>/<service>"},
                 {"env": "I360_ORACLE_USER", "label": "User id", "secret": False, "placeholder": "a read-only user"},
                 {"env": "I360_ORACLE_PASSWORD", "label": "Password", "secret": True, "placeholder": ""},

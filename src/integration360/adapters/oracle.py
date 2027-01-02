@@ -108,7 +108,7 @@ class FakeSource:
 
 
 def default_source() -> Source:
-    """The control connection: FILE_SCHEMA_CONFIG, FILE_REGISTRY, DATE_CONTROL, the channel tables, the RAW_* tables."""
+    """The control connection: FILE_SCHEMA_CONFIG, FILE_REGISTRY, BBH_BUSINESS_DATE_CONTROL, the channel tables, the RAW_* tables."""
     s = settings()
     return OracleSource(s.oracle_dsn, s.oracle_user, s.oracle_password)
 

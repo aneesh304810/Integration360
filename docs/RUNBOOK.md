@@ -275,7 +275,7 @@ the settings already keep them apart.
 | Connection | What is there | Settings | Access |
 |---|---|---|---|
 | 1. Store: CP 360's database | the service's own tables `i360_*`, `int360_*`; the four CP 360 already created are reused, missing columns added on first start | `I360_STORE_URL`, or nothing next to CP 360's `CP_CATALOG_DB_DSN`, which the service then uses | owns and writes |
-| 2. Control: stage 1 | `FILE_SCHEMA_CONFIG`, `FILE_REGISTRY`, `DATE_CONTROL`, the channel tables, the `RAW_*` tables | `I360_ORACLE_DSN`, `I360_ORACLE_USER`, `I360_ORACLE_PASSWORD`; owners `I360_ORACLE_SCHEMA`, `I360_RAW_SCHEMA` | SELECT only |
+| 2. Control: stage 1 | `FILE_SCHEMA_CONFIG`, `FILE_REGISTRY`, `BBH_BUSINESS_DATE_CONTROL`, the channel tables, the `RAW_*` tables | `I360_ORACLE_DSN`, `I360_ORACLE_USER`, `I360_ORACLE_PASSWORD`; owners `I360_ORACLE_SCHEMA`, `I360_RAW_SCHEMA` | SELECT only |
 | 3. Stage 2 | the `STG_*` views with `DQ_STATUS_CD` and `DQ_FAIL_REASON_CDS` (held rows), and the `INT_*` tables: incremental merge, one `BUSINESS_DATE` per row, no DQ columns (rows merged) | `I360_STAGING_DSN`, `I360_STAGING_USER`, `I360_STAGING_PASSWORD`; owner `I360_STAGING_SCHEMA`; the `INT_*` tables per pipeline in `pipelines.yml` under `intermediate:`; empty = the control connection | SELECT only |
 | 4. Target: stage 3 | current-state tables and views keyed by `UPD_DATE` and `UPD_USER`, with no business date; `landed` is the rows updated on or after the business date, by the loading user when `I360_TARGET_WRITER` is set, with the table's total beside | `I360_TARGET_DSN`, `I360_TARGET_USER`, `I360_TARGET_PASSWORD`; owner `I360_TARGET_SCHEMA`; the loading user id `I360_TARGET_WRITER`; the tables per pipeline in `pipelines.yml` under `marts:`; empty = mart counts off | SELECT only |
 
@@ -303,7 +303,7 @@ The schemas behind those connections:
 | Schema | Owner | What is in it | How the service connects | Access |
 |---|---|---|---|---|
 | CP 360's schema (the store) | the CP 360 application user | the service's own tables: `i360_*`, `int360_*`, beside CP 360's | `I360_STORE_URL`, or `CP_CATALOG_DB_DSN` | owns and writes |
-| the loader's control schema | the hub's control-schema owner | `FILE_SCHEMA_CONFIG`, `FILE_REGISTRY`, `MICRO_BATCH`, `EVENT_OFFSET`, `SYSTEM_EVENT`, `SUBMISSION`, `SUBMISSION_STATUS`, `GATEWAY_LOG`, `SCHEMA_REGISTRY`, `DATE_CONTROL`, the `RAW_*` tables | `I360_ORACLE_DSN` + `I360_ORACLE_USER`, with `I360_ORACLE_SCHEMA` as the owner prefix | SELECT only |
+| the loader's control schema | the hub's control-schema owner | `FILE_SCHEMA_CONFIG`, `FILE_REGISTRY`, `MICRO_BATCH`, `EVENT_OFFSET`, `SYSTEM_EVENT`, `SUBMISSION`, `SUBMISSION_STATUS`, `GATEWAY_LOG`, `SCHEMA_REGISTRY`, `BBH_BUSINESS_DATE_CONTROL`, the `RAW_*` tables | `I360_ORACLE_DSN` + `I360_ORACLE_USER`, with `I360_ORACLE_SCHEMA` as the owner prefix | SELECT only |
 | the stage 2 schema | the dbt target owner | the `STG_*` views (DQ status per row) and the `INT_*` tables (merged rows per `BUSINESS_DATE`) | the staging connection, with `I360_STAGING_SCHEMA` as the owner prefix | SELECT only |
 | the RAW schema | the loader's owner, often the control schema itself | the `RAW_*` tables the bad-rows sample joins to | the control connection, with `I360_RAW_SCHEMA` as the owner prefix | SELECT only |
 | the mart schema | the target owner | the mart tables listed under `marts:` | the target connection, with `I360_TARGET_SCHEMA` as the owner prefix for names without one | SELECT only |

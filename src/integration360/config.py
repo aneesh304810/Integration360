@@ -257,7 +257,7 @@ class Settings:
                 "micro_batch": env("I360_T_MICRO_BATCH", "MICRO_BATCH"),
                 "gateway_log": env("I360_T_GATEWAY_LOG", "GATEWAY_LOG"),
                 "schema_registry": env("I360_T_SCHEMA_REGISTRY", "SCHEMA_REGISTRY"),
-                "date_control": env("I360_T_DATE_CONTROL", "DATE_CONTROL"),
+                "date_control": env("I360_T_DATE_CONTROL", "BBH_BUSINESS_DATE_CONTROL"),
                 "event_offset": env("I360_T_EVENT_OFFSET", "EVENT_OFFSET"),
                 "system_event": env("I360_T_SYSTEM_EVENT", "SYSTEM_EVENT"),
             },

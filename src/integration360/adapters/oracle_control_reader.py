@@ -1,6 +1,6 @@
 """ADP-1 oracle_control_reader: the loader's control tables. FILE_SCHEMA_CONFIG says
 what is expected; FILE_REGISTRY says what arrived, how far it got and why it
-stopped; DATE_CONTROL, when present, says whether the date closed. Reads
+stopped; BBH_BUSINESS_DATE_CONTROL, when present, says whether the date closed. Reads
 identifiers, states, counts, timestamps and the error code and detail; never a
 row of the data itself."""
 from __future__ import annotations
@@ -98,20 +98,34 @@ class OracleControlReader:
         return out
 
     def date_control(self, business_date: str) -> dict | None:
+        return (self.date_controls(business_date, business_date) or {}).get(business_date)
+
+    def date_controls(self, from_bd: str, to_bd: str) -> dict[str, dict] | None:
+        """{business date: its control row} for the window; None when the table could not be read, which is not "no row"."""
         try:
             t = qualified("date_control")
         except ValueError:
             return None
-        rows = self.src.query(f"SELECT BUSINESS_DATE, STATUS, SLA_CUTOFF_TS, TRIGGER_TS, COMPLETE_TS, INGESTION_DAG_RUN_ID, TRANSFORMATION_DAG_RUN_ID "
-                              f"FROM {t} WHERE BUSINESS_DATE = TO_DATE(:bd, 'YYYY-MM-DD')", {"bd": business_date})
-        if not rows:
+        rows = self.src.query(f"SELECT * FROM {t} WHERE BUSINESS_DATE BETWEEN TO_DATE(:a, 'YYYY-MM-DD') AND TO_DATE(:b, 'YYYY-MM-DD')", {"a": from_bd, "b": to_bd})
+        if not rows and self.src.reason:
             return None
-        r = rows[0]
-        # the hub's date control: STATUS (PENDING by default), the SLA cut-off for the date, when the transformation was triggered,
-        # when the date completed, and the two DAG runs that owned it. closed_at is kept as the name the engine already uses.
-        return {"business_date": business_date, "status": str(r.get("status") or "").upper(), "closed_at": r.get("complete_ts") or r.get("closed_at"),
-                "sla_cutoff": r.get("sla_cutoff_ts"), "triggered_at": r.get("trigger_ts"), "completed_at": r.get("complete_ts"),
-                "ingestion_run_id": r.get("ingestion_dag_run_id"), "transformation_run_id": r.get("transformation_dag_run_id")}
+        out = (self._date_control(r) for r in rows)
+        return {d["business_date"]: d for d in out if from_bd <= d["business_date"] <= to_bd}
+
+    @staticmethod
+    def _date_control(r: dict) -> dict:
+        """One row of either layout: BBH_BUSINESS_DATE_CONTROL, which the ingestion DAG's bbh_date_control.py writes (times in
+        UTC), or the earlier DATE_CONTROL design. A failed transformation stamps COMPLETED_TS too: that is its end, not a completion."""
+        pick = lambda *ks: next((r[k] for k in ks if r.get(k) is not None), None)  # noqa: E731
+        bd, status = r.get("business_date"), str(r.get("status") or "").upper()
+        ended, failed = pick("completed_ts", "complete_ts", "closed_at"), status == "TRANSFORM_FAILED"
+        num = lambda v: int(v) if v is not None else None  # noqa: E731
+        return {"business_date": bd.date().isoformat() if isinstance(bd, datetime) else str(bd or "")[:10], "status": status,
+                "sla_cutoff": r.get("sla_cutoff_ts"), "ready_at": r.get("ready_ts"), "triggered_at": pick("triggered_ts", "trigger_ts"),
+                "completed_at": None if failed else ended, "failed_at": ended if failed else None, "closed_at": None if failed else ended,
+                "expected_feeds": num(r.get("expected_feeds")), "loaded_feeds": num(r.get("loaded_feeds")),
+                "missing_feeds": str(r.get("missing_feeds") or ""), "blocked_feeds": str(r.get("blocked_feeds") or ""), "updated_at": r.get("updated_ts"),
+                "ingestion_run_id": r.get("ingestion_dag_run_id"), "transformation_run_id": pick("transform_run_id", "transformation_dag_run_id")}
 
     def raw_columns(self, table: str) -> list[str]:
         """Business columns of a RAW table, in order, without the loader's stamps."""

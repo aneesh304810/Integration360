@@ -31,7 +31,7 @@ GRANT SELECT ON <control_owner>.SUBMISSION         TO <i360_reader>;
 GRANT SELECT ON <control_owner>.SUBMISSION_STATUS  TO <i360_reader>;
 GRANT SELECT ON <control_owner>.GATEWAY_LOG        TO <i360_reader>;
 GRANT SELECT ON <control_owner>.SCHEMA_REGISTRY    TO <i360_reader>;
-GRANT SELECT ON <control_owner>.DATE_CONTROL       TO <i360_reader>;
+GRANT SELECT ON <control_owner>.BBH_BUSINESS_DATE_CONTROL       TO <i360_reader>;
 -- the staging models the service counts held rows in (DQ_STATUS_CD, DQ_FAIL_REASON_CDS) and the RAW tables the bad-rows
 -- sample joins to: one grant per model and table named in config/pipelines.yml, for example
 GRANT SELECT ON <staging_owner>.STG_ACCOUNT        TO <i360_reader>;
