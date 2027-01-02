@@ -8,7 +8,7 @@ from datetime import datetime
 from fastapi import APIRouter, Query, Request
 
 from ..engine.rollups import CHANNELS
-from ..engine.summary import history, summarise
+from ..engine.summary import _detail, history, own_failures, summarise
 from ..store import repo
 from .deps import conf, date_param
 
@@ -61,6 +61,11 @@ def pipelines(request: Request, days: int = Query(14, ge=1, le=120)):
     for p in s.pipelines:
         d = dags.get(p.dag_id) or {}
         v = latest_v.get(p.id)
+        if d.get("failed_tasks") and v:
+            # a file task that failed in a later run of a shared DAG is not known to be this pipeline's: its registry rows say when it is
+            judged = (d.get("run") or {}).get("run_key") == _detail(v).get("run_key")
+            own = own_failures(d["failed_tasks"], v)
+            d = {**d, "failed_tasks": own if judged or not s.shares_dag(p) else [t for t in own if t.get("map_index") is None or int(t["map_index"]) < 0]}
         pipes[p.id] = {**d, "dag_id": p.dag_id, "transformation_dag_id": p.transformation_dag_id or None, "pipeline_id": p.id,
                        "status": (v["status"] if v else d.get("status")), "verdict": ({k: v.get(k) for k in ("business_date", "status", "completeness", "timeliness", "correctness", "closed", "reason")} if v else None)}
     return {"dags": dags, "pipelines": pipes, "runs": len(runs), "days": days}

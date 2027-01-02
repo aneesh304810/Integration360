@@ -199,6 +199,14 @@ class Settings:
         return {str(d).lower() for d in (self.rules.get("accounting_domains") or ["Accounting"])}
 
     @property
+    def side_tasks(self) -> set:
+        """Tasks whose failure leaves the data as it was (documentation): reported, never a failed date."""
+        return {str(t) for t in ((self.rules.get("transformation") or {}).get("side_tasks") or [])}
+
+    def shares_dag(self, p: Pipeline) -> bool:
+        return any(o.id != p.id and o.channel == "file" and o.dag_id == p.dag_id for o in self.pipelines)
+
+    @property
     def holidays(self) -> set:
         return {str(d)[:10] for d in ((self.rules.get("calendar") or {}).get("holidays") or [])}
 

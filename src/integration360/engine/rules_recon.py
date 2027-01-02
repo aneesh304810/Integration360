@@ -45,7 +45,7 @@ def rules_for(s, src, bd: str, dag_id: str | None = None) -> dict:
         g = graph_for(s, src, p.dag_id, bd, pipeline_id=p.id, with_overlay=True)
         inter = src.intermediate.counts(p.intermediate, bd) if p.intermediate and src.intermediate.available else None
         marts = src.target.counts(p.marts, bd) if p.marts and src.target.available else None
-        ctx = correlate(p, bd, runs=runs, tasks=tasks, tests=tests, registry=registry, held=held_all, intermediate=inter, marts=marts)
+        ctx = correlate(p, bd, runs=runs, tasks=tasks, tests=tests, registry=registry, held=held_all, intermediate=inter, marts=marts, settings=s)
         recon = reconcile(ctx)
         flow = {k: sum(int(r.get(k) or 0) for r in recon if r.get(k) is not None) for k in ("promised", "loaded", "staged", "held", "passed", "merged", "landed")}
         entry = {"pipeline_id": p.id, "dag_id": p.dag_id, "name": p.name, "business_date": bd, "flow": flow, "interfaces": [r.get("interface") for r in recon],

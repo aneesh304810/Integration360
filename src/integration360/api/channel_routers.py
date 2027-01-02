@@ -139,7 +139,7 @@ def recon(request: Request, date: str | None = None, dag_id: str | None = None):
             continue
         inter = src.intermediate.counts(p.intermediate, bd) if p.intermediate and src.intermediate.available else None
         marts = src.target.counts(p.marts, bd) if p.marts and src.target.available else None
-        ctx = correlate(p, bd, runs=runs, tasks=tasks, tests=tests, registry=registry, held=held, submissions=subs, intermediate=inter, marts=marts)
+        ctx = correlate(p, bd, runs=runs, tasks=tasks, tests=tests, registry=registry, held=held, submissions=subs, intermediate=inter, marts=marts, settings=s)
         due = deadline(s, p, bd)
         reached = for_date(ctx, bool(due and now > due))       # None: too early to say
         for r in reconcile({**ctx, "configs": configs}):

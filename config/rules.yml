@@ -32,6 +32,9 @@ intermediate:                       # stage 2's INT_* tables, read over the stag
   date_column: BUSINESS_DATE        # one business date per row
   date_mode: equals                 # rows WHERE date = the business date
 
+transformation:
+  side_tasks: [generate_docs]       # tasks that build no data: one failing is mentioned in the reason and never turns a date red
+
 target:                             # stage 3, the marts: current-state tables and views, read over the target connection
   date_column: UPD_DATE             # no business date in the target; the last-updated date is what there is
   date_mode: on_or_after            # rows updated on or after the business date count as landed; the table's total is reported beside

@@ -26,19 +26,25 @@ def summarise(runs: list[dict], tasks: list[dict], tests: list[dict]) -> dict:
     return out
 
 
-def _stage(role: str, r: dict | None, by_tasks: dict) -> dict | None:
+def _stage(role: str, r: dict | None, by_tasks: dict, v=None) -> dict | None:
     """One stage of the night as a run: its time taken, state, and the tasks that took longest (per file for mapped tasks)."""
     if not r:
         return None
     st, en = r.get("started_at"), r.get("ended_at")
     dur = (en - st).total_seconds() if isinstance(st, datetime) and isinstance(en, datetime) else None
     ts = by_tasks.get(r["run_key"], [])
-    failed = [t for t in ts if str(t.get("state")) in ("failed", "up_for_retry")]
+    failed = own_failures([t for t in ts if str(t.get("state")) in ("failed", "up_for_retry")], v)
     timed = [t for t in ts if t.get("duration_s") is not None]
     longest = sorted(timed, key=lambda t: -float(t.get("duration_s") or 0))[:5]
     return {"role": role, "dag_id": r["dag_id"], "run_key": r["run_key"], "state": r.get("state"), "started_at": st, "ended_at": en, "duration_s": dur,
             "tasks": len(ts), "failed_task": failed[0].get("task_id") if failed else None,
             "longest": [{"task_id": t.get("task_id"), "map_index": t.get("map_index"), "duration_s": t.get("duration_s"), "state": t.get("state")} for t in longest]}
+
+
+def own_failures(tasks: list[dict], v) -> list[dict]:
+    """A run's failed tasks as the pipeline's verdict judged them: without the ones it set aside."""
+    keys = {a.get("task_key") for a in _detail(v).get("tasks_aside") or []}
+    return [t for t in tasks if t.get("task_key") not in keys]
 
 
 def _detail(v) -> dict:
@@ -54,16 +60,16 @@ def _detail(v) -> dict:
     return d or {}
 
 
-def stages_for(p, bd: str, ingestion_run: dict | None, run_by: dict, by_tasks: dict, transformation_run: dict | None = None) -> list[dict]:
+def stages_for(p, bd: str, ingestion_run: dict | None, run_by: dict, by_tasks: dict, transformation_run: dict | None = None, verdict: dict | None = None) -> list[dict]:
     """The pipeline's night for the date as stages: the ingestion run that loaded its files, then the transformation run when the
     pipeline names a separate transformation DAG. Each stage carries its own time taken, so the two frameworks are read apart."""
     out = []
     ing = ingestion_run if (ingestion_run and ingestion_run.get("dag_id") == p.dag_id) else run_by.get((p.dag_id, bd))
-    st = _stage("ingestion", ing, by_tasks)
+    st = _stage("ingestion", ing, by_tasks, verdict)
     if st:
         out.append(st)
     if p.transformation_dag_id:
-        tr = _stage("transformation", transformation_run or run_by.get((p.transformation_dag_id, bd)), by_tasks)
+        tr = _stage("transformation", transformation_run or run_by.get((p.transformation_dag_id, bd)), by_tasks, verdict)
         if tr:
             out.append(tr)
     return out
@@ -116,7 +122,7 @@ def history(runs: list[dict], tasks: list[dict], tests: list[dict], notes: list[
                                             "completeness": v.get("completeness"), "timeliness": v.get("timeliness"), "correctness": v.get("correctness"), "closed": v.get("closed"), "reason": v.get("reason")})
             continue
         rk = r["run_key"]
-        ft = [t for t in by_tasks.get(rk, []) if str(t.get("state")) in ("failed", "up_for_retry")]
+        ft = own_failures([t for t in by_tasks.get(rk, []) if str(t.get("state")) in ("failed", "up_for_retry")], v)
         bad = [t for t in by_tests.get(rk, []) if str(t.get("status")) in FAILING]
         warn = [t for t in by_tests.get(rk, []) if str(t.get("status")) == "warn"]
         st, en = r.get("started_at"), r.get("ended_at")
@@ -139,7 +145,7 @@ def history(runs: list[dict], tasks: list[dict], tests: list[dict], notes: list[
             continue
         for row in rows:
             trun = run_by_key.get(_detail(vmap.get((key, row["business_date"]))).get("transformation_run_key"))   # the run the verdict was judged on
-            stages = stages_for(p, row["business_date"], run_by_key.get(row.get("run_key")), run_by, by_tasks, transformation_run=trun)
+            stages = stages_for(p, row["business_date"], run_by_key.get(row.get("run_key")), run_by, by_tasks, transformation_run=trun, verdict=vmap.get((key, row["business_date"])))
             row["stages"] = stages
             timed = [x["duration_s"] for x in stages if x.get("duration_s") is not None]
             row["ingestion_s"] = next((x["duration_s"] for x in stages if x["role"] == "ingestion"), None)

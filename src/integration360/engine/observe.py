@@ -132,7 +132,7 @@ def observe(src: Sources, dates: list[str], s: Settings | None = None, now: date
                 if p.intermediate:
                     inter[p.id] = src.intermediate.counts(p.intermediate, bd)
         contexts = [correlate(p, bd, runs=runs, tasks=tasks, tests=tests, registry=registry, held=held, submissions=subs, boxes=boxes, calls=calls,
-                              listener=listener, system_events=sys_events, gate=gate, marts=marts.get(p.id), intermediate=inter.get(p.id)) for p in s.pipelines]
+                              listener=listener, system_events=sys_events, gate=gate, marts=marts.get(p.id), intermediate=inter.get(p.id), settings=s) for p in s.pipelines]
         for ctx in contexts:
             mine = {m.lower() for m in ctx["pipeline"].staging}
             ctx["staging"] = [h for h in staging if str(h.get("model") or "").lower() in mine]

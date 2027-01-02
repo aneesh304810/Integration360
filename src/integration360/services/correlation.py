@@ -51,6 +51,38 @@ def run_named(runs: list[dict], run_id, dag_id: str | None = None) -> dict | Non
     return sorted(cands, key=lambda r: (r.get("received_at") or datetime.min, r.get("started_at") or datetime.min))[-1]
 
 
+FAILED_STATES = ("failed", "up_for_retry")
+
+
+def set_aside(p: Pipeline, tasks: list[dict], run: dict | None, registry: list[dict], settings) -> list[dict]:
+    """The failed tasks that say nothing about this pipeline's data, each with `why`:
+    side        a task that builds no data (rules.yml transformation.side_tasks);
+    other_file  on an ingestion DAG several pipelines share, a mapped per-file task when every file this pipeline received is
+                ARCHIVED: the file that failed is another pipeline's. A file of its own that failed has a registry row that
+                says so, and one that never got a row is reported as not arrived."""
+    if settings is None:
+        return []
+    other = p.channel == "file" and settings.shares_dag(p) and bool(registry) and all(str(r.get("status") or "").upper() == "ARCHIVED" for r in registry)
+    out = []
+    for t in tasks:
+        if str(t.get("state")) not in FAILED_STATES:
+            continue
+        mapped = t.get("map_index") is not None and int(t["map_index"]) >= 0
+        why = "side" if t.get("task_id") in settings.side_tasks else "other_file" if other and mapped and run and t.get("run_key") == run.get("run_key") else None
+        if why:
+            out.append({**t, "why": why})
+    return out
+
+
+def _own_state(run: dict | None, tasks: list[dict], aside: list[dict]) -> dict | None:
+    """The run as this pipeline sees it: one that failed only through tasks set aside succeeded for its data."""
+    if not run or run.get("state") != "failed":
+        return run
+    failed = [t for t in tasks if t.get("run_key") == run.get("run_key") and str(t.get("state")) in FAILED_STATES]
+    mine = len(failed) - sum(1 for t in aside if t.get("run_key") == run.get("run_key"))
+    return {**run, "state": "success", "run_state": "failed"} if failed and not mine else run
+
+
 def _date_of(r: dict) -> str | None:
     st = r.get("started_at")
     return st.date().isoformat() if isinstance(st, datetime) else None
@@ -60,7 +92,7 @@ def correlate(p: Pipeline, business_date: str, *, runs: list[dict], tasks: list[
               registry: list[dict] | None = None, held: list[dict] | None = None, submissions: list[dict] | None = None,
               boxes: list[dict] | None = None, calls: list[dict] | None = None, dbt_runs: list[dict] | None = None,
               listener: list[dict] | None = None, system_events: list[dict] | None = None, gate: dict | None = None,
-              marts: list[dict] | None = None, intermediate: list[dict] | None = None) -> dict:
+              marts: list[dict] | None = None, intermediate: list[dict] | None = None, settings=None) -> dict:
     # each channel's evidence goes only to pipelines of that channel, and only to the one it names
     reg = [r for r in (registry or []) if p.channel == "file" and str(r.get("file_name") or "").upper() in {i.upper() for i in p.interfaces}]
     dags = {d for d in (p.dag_id, p.transformation_dag_id) if d}
@@ -75,12 +107,17 @@ def correlate(p: Pipeline, business_date: str, *, runs: list[dict], tasks: list[
     dbt = latest_run(dbt_pool, tdag, business_date) or (latest_run(dbt_pool, p.dag_id, business_date) if tdag != p.dag_id else None)
     run_keys = {r["run_key"] for r in (run, trun, dbt) if r}
     my_tasks = [t for t in tasks if t.get("run_key") in run_keys]
+    aside = set_aside(p, my_tasks, run, reg, settings)
+    run, trun = _own_state(run, my_tasks, aside), _own_state(trun, my_tasks, aside)
+    drop = {id(t) for t in my_tasks if any(t.get("run_key") == a.get("run_key") and t.get("task_id") == a.get("task_id") and t.get("map_index") == a.get("map_index")
+                                           and t.get("state") == a.get("state") for a in aside)}
+    my_tasks = [t for t in my_tasks if id(t) not in drop]
     my_tests = [t for t in tests if t.get("run_key") in run_keys or (t.get("dag_id") in dags and t.get("business_date") == business_date)]
     subs = [s for s in (submissions or []) if p.channel == "outbound" and p.loader and str(s.get("loader") or "").upper() == p.loader.upper()]
     bx = [b for b in (boxes or []) if p.channel == "event" and p.topic and str(b.get("topic") or "") == p.topic]
     cl = [c for c in (calls or []) if p.channel == "api" and p.route and _route_match(p.route, str(c.get("route") or ""))]
     lst = [l for l in (listener or []) if p.channel == "event" and p.topic and str(l.get("topic") or "") == p.topic]
-    return {"pipeline": p, "business_date": business_date, "run": run, "transformation_run": trun, "dbt_run": dbt, "tasks": my_tasks, "tests": my_tests,
+    return {"pipeline": p, "business_date": business_date, "run": run, "transformation_run": trun, "dbt_run": dbt, "tasks": my_tasks, "tasks_aside": aside, "tests": my_tests,
             "registry": reg, "marts": list(marts or []), "intermediate": list(intermediate or []), "held": [h for h in (held or []) if str(h.get("model") or "").lower() in {s.lower() for s in p.staging}],
             "submissions": subs, "boxes": bx, "calls": cl, "listener": lst, "system_events": list(system_events or []), "gate": gate}
 

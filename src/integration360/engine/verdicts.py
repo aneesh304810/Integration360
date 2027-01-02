@@ -128,6 +128,7 @@ def compute(s: Settings, ctx: dict, configs: list[dict] | None = None, now: date
         correctness = "unknown"
     detail["checks"] = {"failing": [t.get("test_name") for t in bad][:5], "warnings": [t.get("test_name") for t in warn][:5], "held": [{"model": h.get("model"), "rows": h.get("held_rows"), "reasons": h.get("reasons")} for h in held if h.get("held_rows")]}
     detail["failed_tasks"] = [{"task_id": t.get("task_id"), "error_code": t.get("error_code"), "error_detail": t.get("error_detail")} for t in failed_tasks[:3]]
+    detail["tasks_aside"] = [{"task_key": t.get("task_key"), "task_id": t.get("task_id"), "why": t["why"]} for t in ctx.get("tasks_aside") or []]
     detail["run_key"] = (ctx.get("run") or {}).get("run_key")                     # the run this verdict was judged on (a shared DAG has many per date)
     detail["transformation_run_key"] = (ctx.get("transformation_run") or {}).get("run_key")
     detail["registry"] = [{"file_name": r.get("file_name"), "status": r.get("status"), "error_code": r.get("error_code"), "error_detail": r.get("error_detail"),
@@ -215,4 +216,7 @@ def _reason(p, completeness, timeliness, correctness, detail, failed_tasks, bad,
             bits.append("nothing reported yet" if completeness == "unknown" else "in progress")
         else:
             bits.append("in progress")
+    side = sorted({t["task_id"] for t in detail.get("tasks_aside") or [] if t["why"] == "side"})
+    if side:
+        bits.append(f"{', '.join(side)} did not finish, data not affected")
     return "; ".join(bits)
