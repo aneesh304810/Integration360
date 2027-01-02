@@ -36,6 +36,14 @@ def test_another_pipelines_file_does_not_fail_this_one(shared):
     assert v["status"] == "green" and v["failed_task"] is None and v["detail"]["tasks_aside"][0]["why"] == "other_file"
 
 
+def test_the_run_wide_file_check_repeats_and_does_not_add(shared):
+    both = [_t("i", "process_file", 0), _t("i", "check_file_results")]
+    v, _ = _judge(shared, both, run_state="failed")
+    assert v["status"] == "green" and [a["why"] for a in v["detail"]["tasks_aside"]] == ["other_file", "summary"]
+    assert _judge(shared, both, run_state="failed", statuses=("ARCHIVED", "FAILED"))[0]["failed_task"] == "process_file"
+    assert _judge(shared, [_t("i", "intake_from_source"), _t("i", "check_file_results")], run_state="failed")[0]["failed_task"] == "intake_from_source"
+
+
 def test_its_own_file_or_a_shared_step_still_does(shared):
     assert _judge(shared, [_t("i", "process_file", 0)], statuses=("ARCHIVED", "FAILED"))[0]["status"] == "red"
     assert _judge(shared, [_t("i", "intake_from_source")])[0]["reason"] == "task intake_from_source failed"
@@ -46,7 +54,7 @@ def test_its_own_file_or_a_shared_step_still_does(shared):
 def test_a_dag_of_its_own_keeps_every_failure(env):
     from integration360.services.correlation import set_aside
     p = next(x for x in env.pipelines if x.id == "file-pos")
-    only = type("S", (), {"side_tasks": set(), "shares_dag": lambda self, q: False})()
+    only = type("S", (), {"side_tasks": set(), "summary_tasks": set(), "shares_dag": lambda self, q: False})()
     assert set_aside(p, [_t("i", "process_file", 0)], {"run_key": "i"}, [{"status": "ARCHIVED"}], only) == []
 
 

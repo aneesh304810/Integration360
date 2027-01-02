@@ -203,6 +203,11 @@ class Settings:
         """Tasks whose failure leaves the data as it was (documentation): reported, never a failed date."""
         return {str(t) for t in ((self.rules.get("transformation") or {}).get("side_tasks") or [])}
 
+    @property
+    def summary_tasks(self) -> set:
+        """Tasks that only repeat another task's failure for the whole run, whichever pipeline it belonged to."""
+        return {str(t) for t in ((self.rules.get("ingestion") or {}).get("summary_tasks") or [])}
+
     def shares_dag(self, p: Pipeline) -> bool:
         return any(o.id != p.id and o.channel == "file" and o.dag_id == p.dag_id for o in self.pipelines)
 

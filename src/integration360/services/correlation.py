@@ -57,6 +57,7 @@ FAILED_STATES = ("failed", "up_for_retry")
 def set_aside(p: Pipeline, tasks: list[dict], run: dict | None, registry: list[dict], settings) -> list[dict]:
     """The failed tasks that say nothing about this pipeline's data, each with `why`:
     side        a task that builds no data (rules.yml transformation.side_tasks);
+    summary     a task that repeats the run's failures (ingestion.summary_tasks): the file or step it repeats is judged itself;
     other_file  on an ingestion DAG several pipelines share, a mapped per-file task when every file this pipeline received is
                 ARCHIVED: the file that failed is another pipeline's. A file of its own that failed has a registry row that
                 says so, and one that never got a row is reported as not arrived."""
@@ -68,7 +69,7 @@ def set_aside(p: Pipeline, tasks: list[dict], run: dict | None, registry: list[d
         if str(t.get("state")) not in FAILED_STATES:
             continue
         mapped = t.get("map_index") is not None and int(t["map_index"]) >= 0
-        why = "side" if t.get("task_id") in settings.side_tasks else "other_file" if other and mapped and run and t.get("run_key") == run.get("run_key") else None
+        why = "side" if t.get("task_id") in settings.side_tasks else "summary" if t.get("task_id") in settings.summary_tasks else "other_file" if other and mapped and run and t.get("run_key") == run.get("run_key") else None
         if why:
             out.append({**t, "why": why})
     return out
