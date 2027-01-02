@@ -75,7 +75,7 @@ def pipelines(request: Request, days: int = Query(14, ge=1, le=120)):
 def history_(request: Request, days: int = Query(31, ge=1, le=400)):
     runs, tasks, tests = repo.recent(days)
     s = conf(request)
-    dags = history(runs, tasks, tests, repo.notes(days=days), repo.verdicts(days=days), pipelines=s.pipelines)
+    dags = history(runs, tasks, tests, repo.notes(days=days), repo.verdicts(days=days), pipelines=s.pipelines, tz=s.tz)
     # tag the dates that were corrected: how many corrections, which kinds, which files
     by: dict = {}
     for c in repo.corrections(days=days + 400):

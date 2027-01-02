@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
+from .why import explain
+
 FAILED_TASK_STATES = ("failed", "up_for_retry")
 FAILING = ("fail", "failed", "error")
 
@@ -26,6 +28,17 @@ def summarise(runs: list[dict], tasks: list[dict], tests: list[dict]) -> dict:
     return out
 
 
+def _done(tasks: list[dict]) -> list[str]:
+    """The tasks that finished well: the last try of every mapped instance succeeded, or was skipped beside one that did."""
+    last: dict = {}
+    for t in sorted(tasks, key=lambda t: int(t.get("try_number") or 0)):
+        last[(t.get("task_id"), t.get("map_index"))] = str(t.get("state"))
+    states: dict = {}
+    for (task, _mi), st in last.items():
+        states.setdefault(task, set()).add(st)
+    return sorted(str(k) for k, st in states.items() if "success" in st and st <= {"success", "skipped"})
+
+
 def _stage(role: str, r: dict | None, by_tasks: dict, v=None) -> dict | None:
     """One stage of the night as a run: its time taken, state, and the tasks that took longest (per file for mapped tasks)."""
     if not r:
@@ -37,7 +50,7 @@ def _stage(role: str, r: dict | None, by_tasks: dict, v=None) -> dict | None:
     timed = [t for t in ts if t.get("duration_s") is not None]
     longest = sorted(timed, key=lambda t: -float(t.get("duration_s") or 0))[:5]
     return {"role": role, "dag_id": r["dag_id"], "run_key": r["run_key"], "state": r.get("state"), "started_at": st, "ended_at": en, "duration_s": dur,
-            "tasks": len(ts), "failed_task": failed[0].get("task_id") if failed else None,
+            "tasks": len(ts), "done": _done(ts), "failed_task": failed[0].get("task_id") if failed else None,
             "longest": [{"task_id": t.get("task_id"), "map_index": t.get("map_index"), "duration_s": t.get("duration_s"), "state": t.get("state")} for t in longest]}
 
 
@@ -75,7 +88,7 @@ def stages_for(p, bd: str, ingestion_run: dict | None, run_by: dict, by_tasks: d
     return out
 
 
-def history(runs: list[dict], tasks: list[dict], tests: list[dict], notes: list[dict] | None = None, verdicts: list[dict] | None = None, pipelines=None) -> dict:
+def history(runs: list[dict], tasks: list[dict], tests: list[dict], notes: list[dict] | None = None, verdicts: list[dict] | None = None, pipelines=None, tz=None) -> dict:
     """{dag_id: [{business_date, run_key, state, status, started_at, ended_at, duration_s, failed_task, error_code, failing_checks, check_names,
     warnings, bad_rows, held_rows, note, completeness, timeliness, correctness, closed}]}, newest first. A verdict snapshot, when one exists for the
     dag and date, supplies the three answers and overrides the status word."""
@@ -138,6 +151,10 @@ def history(runs: list[dict], tasks: list[dict], tests: list[dict], notes: list[
                         "closed": v.get("closed"), "held_rows": v.get("held_rows"), "reason": v.get("reason"),
                         "failed_task": row["failed_task"] or v.get("failed_task"), "error_code": row["error_code"] or v.get("error_code")})
         out.setdefault(key, []).append(row)
+    for key, rows in out.items():
+        for row in rows:
+            v = vmap.get((key, row["business_date"]))
+            row["why"] = explain(v, _detail(v), tz)          # the reasons behind red or amber, in sentences
     pmap = {p.id: p for p in (pipelines or [])}
     for key, rows in out.items():
         p = pmap.get(key)

@@ -148,6 +148,13 @@ does not change a verdict. `I360_T_DATE_CONTROL` names another table; the earlie
 (`SLA_CUTOFF_TS`, `TRIGGER_TS`, `COMPLETE_TS`, the two DAG run ids) is still understood.
 
 
+## Why a date is red or amber
+
+`engine/why.py` turns the stored verdict into one sentence per cause, worst first, each with what to do: the file and its
+error code, the failed task, the failing check, the files not arrived, the rows held by reason, the rows not merged, and how
+late the last file was against the cutoff in the business time zone. `GET /history` carries them as `why` on each row. It
+judges nothing, and dates judged earlier explain themselves without being collected again.
+
 ## The deployed DAG and the column expressions
 
 Two things the board shows straight from the deployed code, not from the design:
